@@ -131,7 +131,10 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\.gitignore" />
+    <None Include="..\Assets\Models\ListeningRoom.glb" />
     <None Include="..\README.md" />
+    <None Include="Shaders\basic.frag" />
+    <None Include="Shaders\basic.vert" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
