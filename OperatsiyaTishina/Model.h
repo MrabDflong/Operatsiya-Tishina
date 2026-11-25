@@ -3,6 +3,7 @@
 #include <glad/glad.h>
 #include <assimp/scene.h>
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -10,6 +11,12 @@
 
 
 class Shader;
+
+struct PickResult {
+    std::string name;
+    aiVector3D position;
+    float distance = 0.0f;
+};
 
 class Model {
 public:
@@ -20,6 +27,18 @@ public:
     Model& operator=(const Model&) = delete;
 
     void draw(const Shader& shader) const;
+
+    // Return nearest object intersected by a ray.
+    std::optional<PickResult> pick(
+        const aiVector3D& origin,
+        const aiVector3D& direction
+    ) const;
+
+    // Find centre of a named object or group of similarly named meshes.
+    std::optional<aiVector3D> objectCentre(
+        const std::string& name,
+        bool includeNumberedVariants = false
+    ) const;
 
     aiVector3D centre() const;
     float radius() const;
@@ -36,6 +55,10 @@ private:
         std::string name;
 
         float colour[3] = { 0.67f, 0.72f, 0.69f };
+
+        // CPU-side geometry used for mouse picking.
+        std::vector<aiVector3D> positions;
+        std::vector<unsigned int> indices;
     };
 
     std::vector<Mesh> meshes;

@@ -8,11 +8,63 @@
 #include <assimp/matrix3x3.h>
 
 #include <algorithm>
+#include <assimp/vector3.inl>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
+
+
+namespace {
+    float dotProduct(const aiVector3D& a, const aiVector3D& b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+    }
+
+    bool rayIntersectsTriangle(
+        const aiVector3D& origin,
+        const aiVector3D& direction,
+        const aiVector3D& a,
+        const aiVector3D& b,
+        const aiVector3D& c,
+        float& distance
+    ) {
+        constexpr float epsilon = 0.000001f;
+
+        aiVector3D edge1 = b - a;
+        aiVector3D edge2 = c - a;
+
+        aiVector3D p = direction ^ edge2;
+        float determinant = dotProduct(edge1, p);
+
+        if (std::abs(determinant) < epsilon) {
+            return false;
+        }
+
+        float inverseDeterminant = 1.0f / determinant;
+
+        aiVector3D t = origin - a;
+        float u = dotProduct(t, p) * inverseDeterminant;
+
+        if (u < 0.0f || u > 1.0f) {
+            return false;
+        }
+
+        aiVector3D q = t ^ edge1;
+        float v = dotProduct(direction, q) * inverseDeterminant;
+
+        if (v < 0.0f || u + v > 1.0f) {
+            return false;
+        }
+
+        distance = dotProduct(edge2, q) * inverseDeterminant;
+
+        return distance > epsilon;
+    }
+}
+
+
 
 Model::Model(const std::string& path) {
     Assimp::Importer importer;
@@ -21,7 +73,8 @@ Model::Model(const std::string& path) {
         path,
         aiProcess_Triangulate |
         aiProcess_GenSmoothNormals |
-        aiProcess_JoinIdenticalVertices
+        aiProcess_JoinIdenticalVertices |
+        aiProcess_FlipUVs
     );
 
     if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE)) {
@@ -104,9 +157,11 @@ void Model::uploadMesh(
 
     std::vector<float> vertices;
     std::vector<unsigned int> indices;
+    std::vector<aiVector3D> worldPositions;
 
     // Position (3), normal (3), UV coordinates (2).
     vertices.reserve(static_cast<size_t>(mesh->mNumVertices) * 8);
+    worldPositions.reserve(mesh->mNumVertices);
 
     // Inverse-transpose handles normals under non-uniform scaling.
     aiMatrix3x3 normalMatrix(worldTransform);
@@ -114,6 +169,7 @@ void Model::uploadMesh(
 
     for (unsigned int i = 0; i < mesh->mNumVertices; ++i) {
         aiVector3D position = worldTransform * mesh->mVertices[i];
+        worldPositions.push_back(position);
 
         aiVector3D normal(0.0f, 1.0f, 0.0f);
 
@@ -278,6 +334,10 @@ void Model::uploadMesh(
 
     glBindVertexArray(0);
 
+    // Retain geometry for mouse picking.
+    gpuMesh.positions = std::move(worldPositions);
+    gpuMesh.indices = std::move(indices);
+
     meshes.push_back(gpuMesh);
 }
 
@@ -332,3 +392,79 @@ float Model::radius() const {
 size_t Model::meshCount() const {
     return meshes.size();
 }
+
+
+
+std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D& direction) const {
+    float closestDistance = std::numeric_limits<float>::max();
+    std::optional<PickResult> selectedObject;
+
+    for (const Mesh& mesh : meshes) {
+        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+            const aiVector3D& a = mesh.positions[mesh.indices[i]];
+            const aiVector3D& b = mesh.positions[mesh.indices[i + 1]];
+            const aiVector3D& c = mesh.positions[mesh.indices[i + 2]];
+
+            float distance = 0.0f;
+
+            if (rayIntersectsTriangle(
+                origin, direction, a, b, c, distance
+            )) {
+                if (distance < closestDistance) {
+                    closestDistance = distance;
+
+                    selectedObject = PickResult{
+                        mesh.name,
+                        origin + direction * distance,
+                        distance
+                    };
+                }
+            }
+        }
+    }
+
+    return selectedObject;
+}
+
+
+std::optional<aiVector3D> Model::objectCentre(const std::string& name, bool includeNumberedVariants) const {
+    constexpr float maximum = std::numeric_limits<float>::max();
+
+    aiVector3D minimum(maximum, maximum, maximum);
+    aiVector3D maximumPoint(-maximum, -maximum, -maximum);
+
+    bool found = false;
+
+    for (const Mesh& mesh : meshes) {
+        bool matches = mesh.name == name;
+
+        // Include names.
+        if (includeNumberedVariants) {
+            matches = matches || mesh.name.rfind(name + ".", 0) == 0;
+        }
+
+        if (!matches) {
+            continue;
+        }
+
+        for (const aiVector3D& position : mesh.positions) {
+            minimum.x = std::min(minimum.x, position.x);
+            minimum.y = std::min(minimum.y, position.y);
+            minimum.z = std::min(minimum.z, position.z);
+
+            maximumPoint.x = std::max(maximumPoint.x, position.x);
+            maximumPoint.y = std::max(maximumPoint.y, position.y);
+            maximumPoint.z = std::max(maximumPoint.z, position.z);
+
+            found = true;
+        }
+    }
+
+    if (!found) {
+        return std::nullopt;
+    }
+
+    return (minimum + maximumPoint) * 0.5f;
+}
+
+
