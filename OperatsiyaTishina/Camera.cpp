@@ -173,11 +173,11 @@ bool Camera::focusOn(
 
     switch (target) {
     case FocusTarget::Radio:
-        // View radio from operator's side.
+        // Wider workstation view. Radio and signal CRT together.
         focusEye = targetPosition + aiVector3D(
-            0.0f, 0.25f, 0.85f
+            0.0f, 0.10f, 1.60f
         );
-        focusFov = 45.0f;
+        focusFov = 60.0f;
         break;
 
     case FocusTarget::Monitor:

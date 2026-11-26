@@ -132,6 +132,7 @@
     <ClCompile Include="Model.cpp" />
     <ClCompile Include="Radio.cpp" />
     <ClCompile Include="Shader.cpp" />
+    <ClCompile Include="Signal.cpp" />
     <ClCompile Include="Texture.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -140,6 +141,8 @@
     <None Include="..\README.md" />
     <None Include="Shaders\basic.frag" />
     <None Include="Shaders\basic.vert" />
+    <None Include="Shaders\crt.frag" />
+    <None Include="Shaders\crt.vert" />
     <None Include="Shaders\scene.frag" />
     <None Include="Shaders\scene.vert" />
   </ItemGroup>
@@ -148,6 +151,7 @@
     <ClInclude Include="Model.h" />
     <ClInclude Include="Radio.h" />
     <ClInclude Include="Shader.h" />
+    <ClInclude Include="Signal.h" />
     <ClInclude Include="Texture.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

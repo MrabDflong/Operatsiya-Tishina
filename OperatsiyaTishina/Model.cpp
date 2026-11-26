@@ -18,6 +18,39 @@
 
 
 namespace {
+    bool isRotatingTuningMesh(const std::string& name) {
+
+        // Main body of tuning knob, but not its fixed collar.
+        bool isTuneBody =
+            name.rfind("Tune ", 0) == 0 &&
+            name.find("collar") == std::string::npos;
+
+        // Decorative parts identified in earlier picking logs.
+        bool isTuneGrip =
+            name.rfind("Grip ", 0) == 0 &&
+            name.find(".006") != std::string::npos;
+
+        return isTuneBody || isTuneGrip;
+    }
+
+    bool isRotatingGainMesh(const std::string& name) {
+
+        // Gain knob components, excluding its fixed collar.
+        bool isGainBody =
+            name.rfind("Beat_Frequency", 0) == 0 &&
+            name.find("collar") == std::string::npos;
+
+        // Grip and decorative index belonging to right knob.
+        bool isGainGrip =
+            name.rfind("Grip ", 0) == 0 &&
+            name.find(".005") != std::string::npos;
+
+        return isGainBody || isGainGrip;
+    }
+}
+
+
+namespace {
     float dotProduct(const aiVector3D& a, const aiVector3D& b) {
         return a.x * b.x + a.y * b.y + a.z * b.z;
     }
@@ -341,19 +374,74 @@ void Model::uploadMesh(
     meshes.push_back(gpuMesh);
 }
 
-void Model::draw(const Shader& shader) const {
+void Model::draw(const Shader& shader, const Shader* crtShader) const {
     glActiveTexture(GL_TEXTURE0);
-    shader.setInt("uBaseTexture", 0);
 
     for (const Mesh& mesh : meshes) {
-        shader.setVec3(
+
+        bool isSignalScreen = mesh.name == "Monitor_Signal";
+
+        const Shader& activeShader =
+            (crtShader != nullptr && isSignalScreen)
+            ? *crtShader : shader;
+
+        activeShader.use();
+        activeShader.setInt("uBaseTexture", 0);
+
+
+        // Start with an identity matrix (no transformation).
+        aiMatrix4x4 meshTransform;
+
+        if (tuningPivotReady && isRotatingTuningMesh(mesh.name)) {
+            float c = std::cos(tuningAngleRadians);
+            float s = std::sin(tuningAngleRadians);
+
+            // Rotate around Z axis.
+            meshTransform.a1 = c;
+            meshTransform.a2 = -s;
+
+            meshTransform.b1 = s;
+            meshTransform.b2 = c;
+
+            // Translate so rotation occurs around knob's centre.
+            meshTransform.a4 = tuningPivot.x - c * tuningPivot.x + s * tuningPivot.y;
+
+            meshTransform.b4 = tuningPivot.y - s * tuningPivot.x - c * tuningPivot.y;
+        }
+
+
+        // Apply the gain knob rotation independently.
+        if (gainPivotReady && isRotatingGainMesh(mesh.name)) {
+            float c = std::cos(gainAngleRadians);
+            float s = std::sin(gainAngleRadians);
+
+            // Rotate around Z axis.
+            meshTransform.a1 = c;
+            meshTransform.a2 = -s;
+
+            meshTransform.b1 = s;
+            meshTransform.b2 = c;
+
+            // Rotate around the gain knob's own centre.
+            meshTransform.a4 = gainPivot.x - c * gainPivot.x + s * gainPivot.y;
+
+            meshTransform.b4 = gainPivot.y - s * gainPivot.x - c * gainPivot.y;
+        }
+
+
+        // Send this mesh's transformation to vertex shader.
+        activeShader.setMat4("uMeshTransform", &meshTransform.a1);
+
+
+
+        activeShader.setVec3(
             "uBaseColour",
             mesh.colour[0],
             mesh.colour[1],
             mesh.colour[2]
         );
 
-        shader.setInt(
+        activeShader.setInt(
             "uHasTexture",
             mesh.textureID != 0 ? 1 : 0
         );
@@ -399,17 +487,57 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
     float closestDistance = std::numeric_limits<float>::max();
     std::optional<PickResult> selectedObject;
 
+
     for (const Mesh& mesh : meshes) {
+        aiVector3D localOrigin = origin;
+        aiVector3D localDirection = direction;
+
+        if (tuningPivotReady && isRotatingTuningMesh(mesh.name)) {
+
+            // Transform picking ray by inverse knob rotation.
+            float c = std::cos(tuningAngleRadians);
+            float s = std::sin(tuningAngleRadians);
+
+            float x = origin.x - tuningPivot.x;
+            float y = origin.y - tuningPivot.y;
+
+            localOrigin.x = tuningPivot.x + c * x + s * y;
+
+            localOrigin.y = tuningPivot.y - s * x + c * y;
+
+            localDirection.x = c * direction.x + s * direction.y;
+
+            localDirection.y = -s * direction.x + c * direction.y;
+        }
+
+
+        // Transform picking ray into gain knob's original coordinate system.
+        if (gainPivotReady && isRotatingGainMesh(mesh.name)) {
+            float c = std::cos(gainAngleRadians);
+            float s = std::sin(gainAngleRadians);
+
+            float x = origin.x - gainPivot.x;
+            float y = origin.y - gainPivot.y;
+
+            localOrigin.x = gainPivot.x + c * x + s * y;
+
+            localOrigin.y = gainPivot.y - s * x + c * y;
+
+            localDirection.x = c * direction.x + s * direction.y;
+
+            localDirection.y = -s * direction.x + c * direction.y;
+        }
+
+
         for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+
             const aiVector3D& a = mesh.positions[mesh.indices[i]];
             const aiVector3D& b = mesh.positions[mesh.indices[i + 1]];
             const aiVector3D& c = mesh.positions[mesh.indices[i + 2]];
 
             float distance = 0.0f;
 
-            if (rayIntersectsTriangle(
-                origin, direction, a, b, c, distance
-            )) {
+            if (rayIntersectsTriangle(localOrigin, localDirection, a, b, c, distance)) {
                 if (distance < closestDistance) {
                     closestDistance = distance;
 
@@ -467,4 +595,94 @@ std::optional<aiVector3D> Model::objectCentre(const std::string& name, bool incl
     return (minimum + maximumPoint) * 0.5f;
 }
 
+
+
+void Model::setTuningRotation(float degrees) {
+    // Find knob's centre first time this method's called.
+    if (!tuningPivotReady) {
+        constexpr float limit = std::numeric_limits<float>::max();
+
+        aiVector3D minimum(limit, limit, limit);
+        aiVector3D maximum(-limit, -limit, -limit);
+
+        bool found = false;
+
+        for (const Mesh& mesh : meshes) {
+            if (!isRotatingTuningMesh(mesh.name)) {
+                continue;
+            }
+
+            for (const aiVector3D& position : mesh.positions) {
+                minimum.x = std::min(minimum.x, position.x);
+                minimum.y = std::min(minimum.y, position.y);
+                minimum.z = std::min(minimum.z, position.z);
+
+                maximum.x = std::max(maximum.x, position.x);
+                maximum.y = std::max(maximum.y, position.y);
+                maximum.z = std::max(maximum.z, position.z);
+
+                found = true;
+            }
+        }
+
+        if (found) {
+            tuningPivot = (minimum + maximum) * 0.5f;
+        }
+        else {
+            std::cerr << "Warning: Tuning knob meshes not found.\n";
+        }
+
+        tuningPivotReady = true;
+    }
+
+    // Convert degrees to radians for trigonometric functions.
+    constexpr float pi = 3.14159265358979323846f;
+
+    tuningAngleRadians = degrees * pi / 180.0f;
+}
+
+
+void Model::setGainRotation(float degrees) {
+
+    // Find the gain knob's centre on the first call.
+    if (!gainPivotReady) {
+        constexpr float limit = std::numeric_limits<float>::max();
+
+        aiVector3D minimum(limit, limit, limit);
+        aiVector3D maximum(-limit, -limit, -limit);
+
+        bool found = false;
+
+        for (const Mesh& mesh : meshes) {
+            if (!isRotatingGainMesh(mesh.name)) {
+                continue;
+            }
+
+            for (const aiVector3D& position : mesh.positions) {
+                minimum.x = std::min(minimum.x, position.x);
+                minimum.y = std::min(minimum.y, position.y);
+                minimum.z = std::min(minimum.z, position.z);
+
+                maximum.x = std::max(maximum.x, position.x);
+                maximum.y = std::max(maximum.y, position.y);
+                maximum.z = std::max(maximum.z, position.z);
+
+                found = true;
+            }
+        }
+
+        if (found) {
+            gainPivot = (minimum + maximum) * 0.5f;
+        }
+        else {
+            std::cerr << "Warning: Gain knob meshes not found.\n";
+        }
+
+        gainPivotReady = true;
+    }
+
+    constexpr float pi = 3.14159265358979323846f;
+
+    gainAngleRadians = degrees * pi / 180.0f;
+}
 

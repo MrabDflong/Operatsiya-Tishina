@@ -1,0 +1,128 @@
+#version 430 core
+
+in vec2 vUV;
+
+out vec4 FragColor;
+
+// Values supplied by C++ radio simulation.
+uniform int uSignalMilli;
+uniform int uClarityMilli;
+uniform int uGainMilli;
+uniform int uTimeMilli;
+
+const float PI = 3.14159265359;
+
+// Deterministic pseudo-random value from a 2D position.
+float randomValue(vec2 position) {
+    return fract(sin(dot(position, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void main() {
+    float strength = clamp(float(uSignalMilli) / 1000.0, 0.0, 1.0);
+
+    float clarity = clamp(
+        float(uClarityMilli) / 1000.0, 0.0, 1.0
+    );
+
+    float time = float(uTimeMilli) / 1000.0;
+
+    float gain = clamp(
+        float(uGainMilli) / 1000.0,
+        0.0,
+        2.0
+    );
+
+    // Slight CRT-style curvature.
+    vec2 centred = vUV * 2.0 - 1.0;
+
+    vec2 uv = vUV + centred * 0.025 * dot(centred, centred);
+
+    // Keep the image within the curved screen.
+    if (uv.x < 0.0 || uv.x > 1.0 ||
+        uv.y < 0.0 || uv.y > 1.0) {
+        FragColor = vec4(0.002, 0.008, 0.004, 1.0);
+        return;
+    }
+
+    // Main transmission waveform.
+    float carrier =
+        sin(uv.x * 36.0 - time * 3.0) * 0.65 +
+        sin(uv.x * 112.0 + time * 6.0) * 0.25 +
+        sin(uv.x * 210.0 - time * 2.0) * 0.10;
+
+    // Changing electrical interference.
+    float noise = randomValue(vec2(
+        floor(uv.x * 500.0),
+        floor(time * 28.0)
+    )) * 2.0 - 1.0;
+
+    // Noise is more visible when clarity is low.
+    float interference =
+        noise *
+        (0.025 + (1.0 - clarity) * 0.075) *
+        gain;
+
+    // The simulated signal determines waveform amplitude.
+    float waveformY =
+        0.5 +
+        carrier * strength * gain * 0.20 +
+        interference;
+
+    // Distance from current pixel to waveform.
+    float distanceToTrace = abs(uv.y - waveformY);
+
+    // Bright, thin phosphor trace.
+    float core = 1.0 - smoothstep(0.0, 0.0045, distanceToTrace);
+
+    // Softer glow surrounding trace.
+    float glow = exp(-distanceToTrace * 70.0);
+
+    // Dim oscilloscope-style measurement grid.
+    float gridX = 1.0 - smoothstep(
+        0.0, 0.025,
+        abs(sin(uv.x * PI * 10.0))
+    );
+
+    float gridY = 1.0 - smoothstep(
+        0.0, 0.025,
+        abs(sin(uv.y * PI * 8.0))
+    );
+
+    float grid = max(gridX, gridY);
+
+    // Animated background static.
+    float staticNoise = randomValue(
+        floor(uv * vec2(400.0, 220.0)) +
+        floor(time * 15.0)
+    ) - 0.5;
+
+    // Horizontal CRT scanlines.
+    float scanlines = 0.90 + 0.10 * sin(uv.y * 950.0);
+
+    // Screen edges appear slightly darker.
+    vec2 edgePosition = uv * 2.0 - 1.0;
+
+    float vignette = clamp(
+        1.0 - dot(edgePosition, edgePosition) * 0.28,
+        0.40,
+        1.0
+    );
+
+    float brightness =
+        0.012 +
+        grid * 0.045 +
+        core * (0.05 + strength * gain * 0.85) +
+        glow * (0.04 + strength * gain * 0.14) +
+        staticNoise * 0.025 * gain;
+
+    vec3 phosphor = vec3(0.08, 0.95, 0.38);
+
+    vec3 colour =
+        vec3(0.002, 0.012, 0.006) +
+        phosphor *
+        max(brightness, 0.0) *
+        scanlines *
+        vignette;
+
+    FragColor = vec4(colour, 1.0);
+}

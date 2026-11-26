@@ -8,6 +8,7 @@
 #include "Model.h"
 #include "Camera.h"
 #include "Radio.h"
+#include "Signal.h"
 
 #include <iostream>
 #include <iomanip>
@@ -52,6 +53,9 @@ int main() {
     try {
         Shader shader("Shaders/scene.vert", "Shaders/scene.frag");
 
+        // Specialised fragment shader for signal CRT.
+        Shader crtShader("Shaders/scene.vert", "Shaders/crt.frag");
+
         Model room("../Assets/Models/ListeningRoom_UVFixed.glb");
 
         std::cout << "Room loaded successfully.\n";
@@ -60,10 +64,23 @@ int main() {
         // Create camera controller.
         Camera camera;
         Radio radio;
+        SignalEnvironment signalEnvironment;
 
         // Track key presses to avoid repeated tuning every frame.
-        bool previousLeftPressed = false;
-        bool previousRightPressed = false;
+        bool previousTuneLeftPressed = false;
+        bool previousTuneRightPressed = false;
+        bool previousMouseLeftPressed = false;
+
+        // Track mouse dragging on the radio's tuning knob.
+        bool draggingTuningKnob = false;
+        double lastDragMouseX = 0.0;
+        double accumulatedDragX = 0.0;
+
+        // Gain knob dragging.
+        bool draggingGainKnob = false;
+        double lastGainDragMouseX = 0.0;
+        double accumulatedGainDragX = 0.0;
+
 
         // Allow GLFW to access camera for scrolling.
         glfwSetWindowUserPointer(window, &camera);
@@ -80,7 +97,6 @@ int main() {
             }
         );
 
-        //bool previousLeftPressed = false;
 
         double previousTime = glfwGetTime();
 
@@ -93,34 +109,27 @@ int main() {
             // Update camera movement, rotation and input.
             camera.update(window, deltaTime);
 
-            // Read tuning keys.
-            bool leftPressed = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
+            // Remember frequency before processing input.
+            int frequencyBeforeInput = radio.getFrequencyKHz();
 
-            bool rightPressed = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
+            // Read tuning keys.
+            bool tuneLeftPressed = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
+
+            bool tuneRightPressed = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
 
             // Only allow tuning when focused on the radio.
             if (camera.isFocusedOn(FocusTarget::Radio)) {
-                int previousFrequency = radio.getFrequencyKHz();
-
-                if (leftPressed && !previousLeftPressed) {
+                if (tuneLeftPressed && !previousTuneLeftPressed) {
                     radio.tune(-1);
                 }
 
-                if (rightPressed && !previousRightPressed) {
+                if (tuneRightPressed && !previousTuneRightPressed) {
                     radio.tune(1);
-                }
-
-                // Print only when frequency actually changes.
-                if (radio.getFrequencyKHz() != previousFrequency) {
-                    std::cout << "Radio frequency: "
-                        << std::fixed << std::setprecision(3)
-                        << radio.getFrequencyKHz() / 1000.0
-                        << " MHz\n";
                 }
             }
 
-            previousLeftPressed = leftPressed;
-            previousRightPressed = rightPressed;
+            previousTuneLeftPressed = tuneLeftPressed;
+            previousTuneRightPressed = tuneRightPressed;
 
 
             int width, height;
@@ -128,9 +137,9 @@ int main() {
 
             if (width > 0 && height > 0) {
                 // Detect a new left mouse click.
-                bool leftPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+                bool mouseLeftPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
-                if (leftPressed && !previousLeftPressed) {
+                if (mouseLeftPressed && !previousMouseLeftPressed) {
                     double mouseX = 0.0;
                     double mouseY = 0.0;
 
@@ -159,8 +168,39 @@ int main() {
 
                             std::cout << "Clicked: " << name << '\n';
 
-                            // Categorise interactive objects by their Blender names.
+                            // Gain control: right-hand knob above the main tuning dial.
+                            bool isGainKnob =
+                                // Main knob and collar.
+                                name.rfind("Beat_Frequency", 0) == 0 ||
 
+                                // Decorative parts belonging to this knob.
+                                (name.rfind("Grip ", 0) == 0 && name.find(".005") != std::string::npos);
+
+                            // Start dragging if tuning knob is selected while camera is focused on radio.
+                            bool isTuningKnob =
+                                name.rfind("Tune ", 0) == 0 ||
+                                (name.rfind("Grip ", 0) == 0 &&
+                                    name.find(".006") != std::string::npos);
+
+                            if (isTuningKnob && camera.isFocusedOn(FocusTarget::Radio)) {
+                                draggingTuningKnob = true;
+                                lastDragMouseX = mouseX;
+                                accumulatedDragX = 0.0;
+
+                                std::cout << "Tuning knob selected.\n";
+                            }
+
+                            if (isGainKnob && camera.isFocusedOn(FocusTarget::Radio)) {
+                                draggingGainKnob = true;
+                                draggingTuningKnob = false;
+
+                                lastGainDragMouseX = mouseX;
+                                accumulatedGainDragX = 0.0;
+
+                                std::cout << "Gain knob selected.\n";
+                            }
+
+                            // Categorise interactive objects by their Blender names.
                             bool isMap =
                                 name.find("Plotting") != std::string::npos ||
                                 name.find("Map") != std::string::npos ||
@@ -173,7 +213,9 @@ int main() {
                             bool isRadio =
                                 name.find("Radio") != std::string::npos ||
                                 name.find("Receiver") != std::string::npos ||
-                                name.find("Modular") != std::string::npos;
+                                name.find("Modular") != std::string::npos ||
+                                isTuningKnob ||
+                                isGainKnob;
 
                             if (isMap || isMonitor || isRadio) {
                                 FocusTarget target = FocusTarget::Radio;
@@ -213,12 +255,20 @@ int main() {
                                 }
 
                                 if (anchor) {
-                                    if (camera.focusOn(*anchor, target)) {
+                                    aiVector3D viewTarget = *anchor;
+
+                                    // When focusing on radio, frame both tuning controls and signal monitor.
+                                    if (target == FocusTarget::Radio) {
+                                        auto monitorCentre = room.objectCentre("Monitor_Signal");
+
+                                        if (monitorCentre) {
+                                            viewTarget = (*anchor + *monitorCentre) * 0.5f;
+                                        }
+                                    }
+
+                                    if (camera.focusOn(viewTarget, target)) {
                                         std::cout << "Focusing on: " << anchorName << '\n';
                                     }
-                                }
-                                else {
-                                    std::cout << "No focus anchor found: " << anchorName << '\n';
                                 }
                             }
 
@@ -228,7 +278,101 @@ int main() {
                     }
                 }
 
-                previousLeftPressed = leftPressed;
+                // Stop dragging when button is released or player leaves focused radio view.
+                if (!mouseLeftPressed || !camera.isFocusedOn(FocusTarget::Radio)) {
+
+                    draggingTuningKnob = false;
+                    accumulatedDragX = 0.0;
+
+                    draggingGainKnob = false;
+                    accumulatedGainDragX = 0.0;
+                }
+
+                // Adjust radio frequency while dragging knob.
+                if (mouseLeftPressed && draggingTuningKnob) {
+                    double currentMouseX = 0.0;
+                    double currentMouseY = 0.0;
+
+                    glfwGetCursorPos(
+                        window,
+                        &currentMouseX,
+                        &currentMouseY
+                    );
+
+                    // Calculate horizontal mouse movement.
+                    double movementX = currentMouseX - lastDragMouseX;
+                    lastDragMouseX = currentMouseX;
+
+                    accumulatedDragX += movementX;
+
+                    // Each 12 pixels corresponds to one tuning step.
+                    constexpr double pixelsPerStep = 12.0;
+
+                    int steps = static_cast<int>(accumulatedDragX / pixelsPerStep);
+
+                    if (steps != 0) {
+                        radio.tune(steps);
+
+                        accumulatedDragX -= static_cast<double>(steps) * pixelsPerStep;
+                    }
+                }
+
+
+                // Adjust gain while dragging the gain control.
+                if (mouseLeftPressed && draggingGainKnob) {
+                    double currentMouseX = 0.0;
+                    double currentMouseY = 0.0;
+
+                    glfwGetCursorPos(
+                        window,
+                        &currentMouseX,
+                        &currentMouseY
+                    );
+
+                    double movementX = currentMouseX - lastGainDragMouseX;
+
+                    lastGainDragMouseX = currentMouseX;
+                    accumulatedGainDragX += movementX;
+
+                    constexpr double pixelsPerGainStep = 12.0;
+
+                    int steps = static_cast<int>(accumulatedGainDragX / pixelsPerGainStep);
+
+                    if (steps != 0) {
+                        int previousGain = radio.getGainPercent();
+
+                        radio.adjustGain(steps);
+
+                        accumulatedGainDragX -= static_cast<double>(steps) * pixelsPerGainStep;
+
+                        if (radio.getGainPercent() != previousGain) {
+                            std::cout << "Radio gain: " << radio.getGainPercent() << "%\n";
+                        }
+                    }
+                }
+
+
+
+                previousMouseLeftPressed = mouseLeftPressed;
+
+                // Sample signal whenever radio frequency changes.
+                if (radio.getFrequencyKHz() != frequencyBeforeInput) {
+                    SignalReading reading = signalEnvironment.sample(radio.getFrequencyKHz());
+
+                    std::cout << std::fixed
+                        << std::setprecision(3)
+                        << "Frequency: "
+                        << radio.getFrequencyKHz() / 1000.0
+                        << " MHz";
+
+                    std::cout << std::setprecision(0)
+                        << " | Signal: "
+                        << reading.strength * 100.0f
+                        << "%"
+                        << " | Clarity: "
+                        << reading.clarity * 100.0f
+                        << "%\n";
+                }
 
                 glViewport(0, 0, width, height);
 
@@ -243,10 +387,62 @@ int main() {
                     height
                 );
 
+                // Convert radio frequency into a physical knob angle. Every 25 kHz step corresponds to 10 degrees of rotation.
+                constexpr float initialFrequencyKHz = 6400.0f;
+                constexpr float tuningStepKHz = 25.0f;
+                constexpr float degreesPerStep = 10.0f;
+
+                float tuningSteps = (radio.getFrequencyKHz() - initialFrequencyKHz) / tuningStepKHz;
+
+                // Negative angle makes increasing frequency rotate clockwise.
+                room.setTuningRotation(-tuningSteps * degreesPerStep);
+
+                // Gain ranges from 0% to 200%. At 100%, knob uses its original orientation.
+                constexpr float defaultGain = 100.0f;
+                constexpr float degreesPerGainPercent = 1.35f;
+
+                float gainOffset = static_cast<float>(radio.getGainPercent()) - defaultGain;
+
+                // Increasing gain rotates the knob clockwise.
+                room.setGainRotation(-gainOffset * degreesPerGainPercent);
+
+                // Sample radio's current frequency every frame.
+                SignalReading reading = signalEnvironment.sample(
+                    radio.getFrequencyKHz()
+                );
+
+                // Set up ordinary room shader.
                 shader.use();
                 shader.setMat4("uViewProjection", &viewProjection.a1);
 
-                room.draw(shader);
+                // Set up animated CRT shader.
+                crtShader.use();
+                crtShader.setMat4("uViewProjection", &viewProjection.a1);
+
+                // Convert signal values to integer thousandths. Existing Shader class already supports setInt().
+                crtShader.setInt(
+                    "uSignalMilli",
+                    static_cast<int>(reading.strength * 1000.0f)
+                );
+
+                crtShader.setInt(
+                    "uClarityMilli",
+                    static_cast<int>(reading.clarity * 1000.0f)
+                );
+
+                crtShader.setInt(
+                    "uGainMilli",
+                    radio.getGainPercent() * 10
+                );
+
+                // GLFW supplies elapsed time in seconds.
+                crtShader.setInt(
+                    "uTimeMilli",
+                    static_cast<int>(glfwGetTime() * 1000.0)
+                );
+
+                // Draw room, applying CRT shader to signal screen.
+                room.draw(shader, &crtShader);
 
                 glfwSwapBuffers(window);
             }

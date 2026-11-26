@@ -42,6 +42,9 @@
     <ClCompile Include="Radio.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Signal.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\.gitignore" />
@@ -61,6 +64,12 @@
     <None Include="Shaders\scene.vert">
       <Filter>Shaders</Filter>
     </None>
+    <None Include="Shaders\crt.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\crt.vert">
+      <Filter>Shaders</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Shader.h">
@@ -76,6 +85,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Radio.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Signal.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

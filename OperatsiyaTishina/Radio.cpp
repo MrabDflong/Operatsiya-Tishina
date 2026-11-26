@@ -15,3 +15,17 @@ void Radio::tune(int steps) {
 int Radio::getFrequencyKHz() const {
     return frequencyKHz;
 }
+
+void Radio::adjustGain(int steps) {
+    gainPercent += steps * gainStepPercent;
+
+    gainPercent = std::clamp(
+        gainPercent,
+        minGainPercent,
+        maxGainPercent
+    );
+}
+
+int Radio::getGainPercent() const {
+    return gainPercent;
+}

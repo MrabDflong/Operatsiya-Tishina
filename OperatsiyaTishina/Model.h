@@ -26,7 +26,16 @@ public:
     Model(const Model&) = delete;
     Model& operator=(const Model&) = delete;
 
-    void draw(const Shader& shader) const;
+    void draw(
+        const Shader& shader,
+        const Shader* crtShader = nullptr
+    ) const;
+
+    // Set visual rotation of radio tuning knob.
+    void setTuningRotation(float degrees);
+
+    // Set visual rotation of radio gain knob.
+    void setGainRotation(float degrees);
 
     // Return nearest object intersected by a ray.
     std::optional<PickResult> pick(
@@ -62,6 +71,22 @@ private:
     };
 
     std::vector<Mesh> meshes;
+
+    // Tuning knob animation state.
+    float tuningAngleRadians = 0.0f;
+
+    aiVector3D tuningPivot = aiVector3D(0.0f, 0.0f, 0.0f);
+
+    bool tuningPivotReady = false;
+
+
+    // Gain knob animation state.
+    float gainAngleRadians = 0.0f;
+
+    aiVector3D gainPivot = aiVector3D(0.0f, 0.0f, 0.0f);
+
+    bool gainPivotReady = false;
+
 
     // Store each loaded image once.
     std::unordered_map<std::string, GLuint> textureCache;
