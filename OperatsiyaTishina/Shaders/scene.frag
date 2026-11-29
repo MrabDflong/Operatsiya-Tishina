@@ -7,9 +7,30 @@ uniform vec3 uBaseColour;
 uniform sampler2D uBaseTexture;
 uniform int uHasTexture;
 
+// Identify pilot light and control its status.
+uniform int uPilotLight;
+uniform int uPilotGreen;
+
 out vec4 FragColor;
 
 void main() {
+
+    // Radio pilot light has its own status colour.
+    if (uPilotLight == 1) {
+        vec3 pilotColour;
+
+        if (uPilotGreen == 1) {
+            // Bright green: exact frequency alignment.
+            pilotColour = vec3(0.04, 1.0, 0.12);
+        } else {
+            // Red: receiver is not precisely aligned.
+            pilotColour = vec3(1.0, 0.025, 0.015);
+        }
+
+        FragColor = vec4(pilotColour, 1.0);
+        return;
+    }
+
     vec3 normal = normalize(vNormal);
     vec3 lightDirection = normalize(vec3(-0.3, 1.0, 0.5));
 

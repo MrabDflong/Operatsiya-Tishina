@@ -7,6 +7,7 @@ out vec4 FragColor;
 // Values supplied by C++ radio simulation.
 uniform int uSignalMilli;
 uniform int uClarityMilli;
+uniform int uFineLockMilli;
 uniform int uGainMilli;
 uniform int uTimeMilli;
 
@@ -20,17 +21,13 @@ float randomValue(vec2 position) {
 void main() {
     float strength = clamp(float(uSignalMilli) / 1000.0, 0.0, 1.0);
 
-    float clarity = clamp(
-        float(uClarityMilli) / 1000.0, 0.0, 1.0
-    );
+    float clarity = clamp(float(uClarityMilli) / 1000.0, 0.0, 1.0);
+
+    float fineLock = clamp(float(uFineLockMilli) / 1000.0, 0.0, 1.0);
 
     float time = float(uTimeMilli) / 1000.0;
 
-    float gain = clamp(
-        float(uGainMilli) / 1000.0,
-        0.0,
-        2.0
-    );
+    float gain = clamp(float(uGainMilli) / 1000.0, 0.0, 2.0);
 
     // Slight CRT-style curvature.
     vec2 centred = vUV * 2.0 - 1.0;
@@ -57,16 +54,26 @@ void main() {
     )) * 2.0 - 1.0;
 
     // Noise is more visible when clarity is low.
-    float interference =
-        noise *
-        (0.025 + (1.0 - clarity) * 0.075) *
-        gain;
+    // Fine mistuning matters when a signal is detectable.
+    float detectableSignal = smoothstep(0.08, 0.25, strength);
+
+    float detuning = (1.0 - fineLock) * detectableSignal;
+
+    // Add extra noise when the receiver is slightly mistuned.
+    float interference = noise * (0.025 + (1.0 - clarity) * 0.075 + detuning * 0.070) * gain;
+
+    // Mistuning introduces moving distortion.
+    float frequencyDrift = (
+            sin(uv.x * 27.0 + time * 11.0) * 0.024 +
+            sin(uv.x * 89.0 - time * 17.0) * 0.018
+        ) * detuning * gain;
 
     // The simulated signal determines waveform amplitude.
     float waveformY =
         0.5 +
         carrier * strength * gain * 0.20 +
-        interference;
+        interference +
+        frequencyDrift;
 
     // Distance from current pixel to waveform.
     float distanceToTrace = abs(uv.y - waveformY);

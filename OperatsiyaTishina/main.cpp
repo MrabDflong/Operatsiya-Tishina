@@ -81,6 +81,11 @@ int main() {
         double lastGainDragMouseX = 0.0;
         double accumulatedGainDragX = 0.0;
 
+        // Fine-tuning knob dragging.
+        bool draggingFineTuneKnob = false;
+        double lastFineDragMouseX = 0.0;
+        double accumulatedFineDragX = 0.0;
+
 
         // Allow GLFW to access camera for scrolling.
         glfwSetWindowUserPointer(window, &camera);
@@ -176,6 +181,12 @@ int main() {
                                 // Decorative parts belonging to this knob.
                                 (name.rfind("Grip ", 0) == 0 && name.find(".005") != std::string::npos);
 
+                            // Fine-tuning control: left-hand knob above the main dial.
+                            bool isFineTuneKnob =
+                                name.rfind("Fine_Tune", 0) == 0 ||
+                                (name.rfind("Grip ", 0) == 0 &&
+                                    name.find(".004") != std::string::npos);
+
                             // Start dragging if tuning knob is selected while camera is focused on radio.
                             bool isTuningKnob =
                                 name.rfind("Tune ", 0) == 0 ||
@@ -200,6 +211,19 @@ int main() {
                                 std::cout << "Gain knob selected.\n";
                             }
 
+                            if (isFineTuneKnob && camera.isFocusedOn(FocusTarget::Radio)) {
+                                draggingFineTuneKnob = true;
+
+                                // Only operate one knob at a time.
+                                draggingTuningKnob = false;
+                                draggingGainKnob = false;
+
+                                lastFineDragMouseX = mouseX;
+                                accumulatedFineDragX = 0.0;
+
+                                std::cout << "Fine-tuning knob selected.\n";
+                            }
+
                             // Categorise interactive objects by their Blender names.
                             bool isMap =
                                 name.find("Plotting") != std::string::npos ||
@@ -215,7 +239,8 @@ int main() {
                                 name.find("Receiver") != std::string::npos ||
                                 name.find("Modular") != std::string::npos ||
                                 isTuningKnob ||
-                                isGainKnob;
+                                isGainKnob ||
+                                isFineTuneKnob;
 
                             if (isMap || isMonitor || isRadio) {
                                 FocusTarget target = FocusTarget::Radio;
@@ -286,6 +311,9 @@ int main() {
 
                     draggingGainKnob = false;
                     accumulatedGainDragX = 0.0;
+
+                    draggingFineTuneKnob = false;
+                    accumulatedFineDragX = 0.0;
                 }
 
                 // Adjust radio frequency while dragging knob.
@@ -352,6 +380,42 @@ int main() {
                 }
 
 
+                // Adjust fine tuning while dragging left-hand knob.
+                if (mouseLeftPressed && draggingFineTuneKnob) {
+                    double currentMouseX = 0.0;
+                    double currentMouseY = 0.0;
+
+                    glfwGetCursorPos(
+                        window,
+                        &currentMouseX,
+                        &currentMouseY
+                    );
+
+                    double movementX = currentMouseX - lastFineDragMouseX;
+
+                    lastFineDragMouseX = currentMouseX;
+                    accumulatedFineDragX += movementX;
+
+                    constexpr double pixelsPerFineStep = 12.0;
+
+                    int steps = static_cast<int>(accumulatedFineDragX / pixelsPerFineStep);
+
+                    if (steps != 0) {
+                        int previousFrequency = radio.getFrequencyKHz();
+
+                        // Each step changes frequency by 1 kHz.
+                        radio.fineTune(steps);
+
+                        accumulatedFineDragX -= static_cast<double>(steps) * pixelsPerFineStep;
+
+                        if (radio.getFrequencyKHz() != previousFrequency) {
+                            std::cout << "Fine tuning: "
+                                << radio.getFineOffsetKHz()
+                                << " kHz offset\n";
+                        }
+                    }
+                }
+
 
                 previousMouseLeftPressed = mouseLeftPressed;
 
@@ -392,7 +456,7 @@ int main() {
                 constexpr float tuningStepKHz = 25.0f;
                 constexpr float degreesPerStep = 10.0f;
 
-                float tuningSteps = (radio.getFrequencyKHz() - initialFrequencyKHz) / tuningStepKHz;
+                float tuningSteps = (radio.getCoarseFrequencyKHz() - initialFrequencyKHz) / tuningStepKHz;
 
                 // Negative angle makes increasing frequency rotate clockwise.
                 room.setTuningRotation(-tuningSteps * degreesPerStep);
@@ -406,14 +470,23 @@ int main() {
                 // Increasing gain rotates the knob clockwise.
                 room.setGainRotation(-gainOffset * degreesPerGainPercent);
 
+                // Fine-tuning knob: 10 degrees per 1 kHz adjustment. Zero offset retains its original Blender orientation.
+                constexpr float degreesPerFineKHz = 10.0f;
+
+                room.setFineTuneRotation(-static_cast<float>(radio.getFineOffsetKHz()) * degreesPerFineKHz);
+
                 // Sample radio's current frequency every frame.
-                SignalReading reading = signalEnvironment.sample(
-                    radio.getFrequencyKHz()
-                );
+                SignalReading reading = signalEnvironment.sample(radio.getFrequencyKHz());
+
+                // Only indicate success when a real transmission is detected and receiver is precisely aligned.
+                bool perfectlyTuned = reading.strength > 0.1f && reading.fineLock >= 0.999f;
 
                 // Set up ordinary room shader.
                 shader.use();
                 shader.setMat4("uViewProjection", &viewProjection.a1);
+
+                // Tell the scene shader whether the pilot should be green.
+                shader.setInt("uPilotGreen", perfectlyTuned ? 1 : 0);
 
                 // Set up animated CRT shader.
                 crtShader.use();
@@ -428,6 +501,11 @@ int main() {
                 crtShader.setInt(
                     "uClarityMilli",
                     static_cast<int>(reading.clarity * 1000.0f)
+                );
+
+                crtShader.setInt(
+                    "uFineLockMilli",
+                    static_cast<int>(reading.fineLock * 1000.0f)
                 );
 
                 crtShader.setInt(

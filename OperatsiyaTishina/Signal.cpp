@@ -7,6 +7,9 @@ SignalReading SignalEnvironment::sample(int frequencyKHz) const {
     float totalPower = 0.0f;
     float strongestPower = 0.0f;
 
+    // Frequency separation from strongest received transmission.
+    int strongestSeparationKHz = 0;
+
     // Calculate contribution from each transmission.
     for (const Transmission& transmission : transmissions) {
         int separationKHz = std::abs(frequencyKHz - transmission.frequencyKHz);
@@ -23,7 +26,11 @@ SignalReading SignalEnvironment::sample(int frequencyKHz) const {
         float receivedPower = tuningMatch * transmission.power;
 
         totalPower += receivedPower;
-        strongestPower = std::max(strongestPower, receivedPower);
+
+        if (receivedPower > strongestPower) {
+            strongestPower = receivedPower;
+            strongestSeparationKHz = separationKHz;
+        }
     }
 
     SignalReading reading;
@@ -45,6 +52,19 @@ SignalReading SignalEnvironment::sample(int frequencyKHz) const {
             reading.noiseFloor +
             interference
             );
+    }
+
+    // Fine alignment uses a much narrower range than main signal-strength calculation.
+    constexpr float fineLockRangeKHz = 10.0f;
+
+    if (strongestPower > 0.0f) {
+        reading.fineLock = std::clamp(
+            1.0f -
+            static_cast<float>(strongestSeparationKHz) /
+            fineLockRangeKHz,
+            0.0f,
+            1.0f
+        );
     }
 
     return reading;

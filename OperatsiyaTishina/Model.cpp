@@ -47,6 +47,20 @@ namespace {
 
         return isGainBody || isGainGrip;
     }
+
+    bool isRotatingFineTuneMesh(const std::string& name) {
+        // Fine-tuning knob body, excluding its fixed collar.
+        bool isFineBody =
+            name.rfind("Fine_Tune", 0) == 0 &&
+            name.find("collar") == std::string::npos;
+
+        // Grip and decorative index belonging to left knob.
+        bool isFineGrip =
+            name.rfind("Grip ", 0) == 0 &&
+            name.find(".004") != std::string::npos;
+
+        return isFineBody || isFineGrip;
+    }
 }
 
 
@@ -381,11 +395,24 @@ void Model::draw(const Shader& shader, const Shader* crtShader) const {
 
         bool isSignalScreen = mesh.name == "Monitor_Signal";
 
-        const Shader& activeShader =
-            (crtShader != nullptr && isSignalScreen)
-            ? *crtShader : shader;
+        // Identify the CRT's red status lamp and exclude numbered variants such as .001 and .002.
+        bool isPilotLight =
+            mesh.name.rfind("CRT", 0) == 0 &&
+            mesh.name.find("red pilot") != std::string::npos &&
+            mesh.name.find("red pilot.") == std::string::npos;
+
+        const Shader& activeShader = (crtShader != nullptr && isSignalScreen) ? *crtShader : shader;
 
         activeShader.use();
+
+        // Set the pilot-light flag for the ordinary scene shader.
+        if (!isSignalScreen) {
+            activeShader.setInt(
+                "uPilotLight",
+                isPilotLight ? 1 : 0
+            );
+        }
+
         activeShader.setInt("uBaseTexture", 0);
 
 
@@ -426,6 +453,22 @@ void Model::draw(const Shader& shader, const Shader* crtShader) const {
             meshTransform.a4 = gainPivot.x - c * gainPivot.x + s * gainPivot.y;
 
             meshTransform.b4 = gainPivot.y - s * gainPivot.x - c * gainPivot.y;
+        }
+
+        // Apply fine-tuning knob rotation.
+        if (fineTunePivotReady && isRotatingFineTuneMesh(mesh.name)) {
+            float c = std::cos(fineTuneAngleRadians);
+            float s = std::sin(fineTuneAngleRadians);
+
+            meshTransform.a1 = c;
+            meshTransform.a2 = -s;
+
+            meshTransform.b1 = s;
+            meshTransform.b2 = c;
+
+            meshTransform.a4 = fineTunePivot.x - c * fineTunePivot.x + s * fineTunePivot.y;
+
+            meshTransform.b4 = fineTunePivot.y - s * fineTunePivot.x - c * fineTunePivot.y;
         }
 
 
@@ -522,6 +565,23 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
             localOrigin.x = gainPivot.x + c * x + s * y;
 
             localOrigin.y = gainPivot.y - s * x + c * y;
+
+            localDirection.x = c * direction.x + s * direction.y;
+
+            localDirection.y = -s * direction.x + c * direction.y;
+        }
+
+        // Transform picking ray into fine-tuning knob's original coordinate system.
+        if (fineTunePivotReady && isRotatingFineTuneMesh(mesh.name)) {
+            float c = std::cos(fineTuneAngleRadians);
+            float s = std::sin(fineTuneAngleRadians);
+
+            float x = origin.x - fineTunePivot.x;
+            float y = origin.y - fineTunePivot.y;
+
+            localOrigin.x = fineTunePivot.x + c * x + s * y;
+
+            localOrigin.y = fineTunePivot.y - s * x + c * y;
 
             localDirection.x = c * direction.x + s * direction.y;
 
@@ -684,5 +744,48 @@ void Model::setGainRotation(float degrees) {
     constexpr float pi = 3.14159265358979323846f;
 
     gainAngleRadians = degrees * pi / 180.0f;
+}
+
+
+void Model::setFineTuneRotation(float degrees) {
+    if (!fineTunePivotReady) {
+        constexpr float limit = std::numeric_limits<float>::max();
+
+        aiVector3D minimum(limit, limit, limit);
+        aiVector3D maximum(-limit, -limit, -limit);
+
+        bool found = false;
+
+        for (const Mesh& mesh : meshes) {
+            if (!isRotatingFineTuneMesh(mesh.name)) {
+                continue;
+            }
+
+            for (const aiVector3D& position : mesh.positions) {
+                minimum.x = std::min(minimum.x, position.x);
+                minimum.y = std::min(minimum.y, position.y);
+                minimum.z = std::min(minimum.z, position.z);
+
+                maximum.x = std::max(maximum.x, position.x);
+                maximum.y = std::max(maximum.y, position.y);
+                maximum.z = std::max(maximum.z, position.z);
+
+                found = true;
+            }
+        }
+
+        if (found) {
+            fineTunePivot = (minimum + maximum) * 0.5f;
+        }
+        else {
+            std::cerr << "Warning: Fine-tuning knob meshes not found.\n";
+        }
+
+        fineTunePivotReady = true;
+    }
+
+    constexpr float pi = 3.14159265358979323846f;
+
+    fineTuneAngleRadians = degrees * pi / 180.0f;
 }
 

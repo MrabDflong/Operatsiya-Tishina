@@ -3,17 +3,46 @@
 #include <algorithm>
 
 void Radio::tune(int steps) {
-    frequencyKHz += steps * tuningStepKHz;
-
-    frequencyKHz = std::clamp(
-        frequencyKHz,
+    coarseFrequencyKHz = std::clamp(
+        coarseFrequencyKHz + steps * tuningStepKHz,
         minFrequencyKHz,
         maxFrequencyKHz
+    );
+
+    // Keep fine offset inside receiver's limits.
+    fineOffsetKHz = std::clamp(
+        fineOffsetKHz,
+        minFrequencyKHz - coarseFrequencyKHz,
+        maxFrequencyKHz - coarseFrequencyKHz
+    );
+}
+
+void Radio::fineTune(int steps) {
+    // Limit fine tuning to +/-12 kHz.
+    fineOffsetKHz = std::clamp(
+        fineOffsetKHz + steps,
+        -12,
+        12
+    );
+
+    // Do not exceed receiver's overall frequency range.
+    fineOffsetKHz = std::clamp(
+        fineOffsetKHz,
+        minFrequencyKHz - coarseFrequencyKHz,
+        maxFrequencyKHz - coarseFrequencyKHz
     );
 }
 
 int Radio::getFrequencyKHz() const {
-    return frequencyKHz;
+    return coarseFrequencyKHz + fineOffsetKHz;
+}
+
+int Radio::getCoarseFrequencyKHz() const {
+    return coarseFrequencyKHz;
+}
+
+int Radio::getFineOffsetKHz() const {
+    return fineOffsetKHz;
 }
 
 void Radio::adjustGain(int steps) {

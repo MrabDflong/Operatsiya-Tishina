@@ -7,15 +7,25 @@ public:
     // Adjust frequency by a specified number of tuning steps.
     void tune(int steps);
 
+    // Adjust frequency in 1 kHz increments.
+    void fineTune(int steps);
+
     // Return current frequency in kilohertz.
     int getFrequencyKHz() const;
+
+    // Return coarse frequency for main knob animation.
+    int getCoarseFrequencyKHz() const;
+
+    // Return fine-tuning offset.
+    int getFineOffsetKHz() const;
 
     // Adjust receiver gain in 10% increments.
     void adjustGain(int steps);
     int getGainPercent() const;
 
 private:
-    int frequencyKHz = 6400;
+    int coarseFrequencyKHz = 6400;
+    int fineOffsetKHz = 0;
     int gainPercent = 100;
 
     static constexpr int minFrequencyKHz = 3000;

@@ -37,6 +37,9 @@ public:
     // Set visual rotation of radio gain knob.
     void setGainRotation(float degrees);
 
+    // Set visual rotation of radio fine-tuning knob.
+    void setFineTuneRotation(float degrees);
+
     // Return nearest object intersected by a ray.
     std::optional<PickResult> pick(
         const aiVector3D& origin,
@@ -86,6 +89,14 @@ private:
     aiVector3D gainPivot = aiVector3D(0.0f, 0.0f, 0.0f);
 
     bool gainPivotReady = false;
+
+
+    // Fine-tuning knob animation state.
+    float fineTuneAngleRadians = 0.0f;
+
+    aiVector3D fineTunePivot = aiVector3D(0.0f, 0.0f, 0.0f);
+
+    bool fineTunePivotReady = false;
 
 
     // Store each loaded image once.
