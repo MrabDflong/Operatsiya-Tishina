@@ -71,6 +71,9 @@ int main() {
         bool previousTuneRightPressed = false;
         bool previousMouseLeftPressed = false;
 
+        bool previousBandwidthUpPressed = false;
+        bool previousBandwidthDownPressed = false;
+
         // Track mouse dragging on the radio's tuning knob.
         bool draggingTuningKnob = false;
         double lastDragMouseX = 0.0;
@@ -135,6 +138,44 @@ int main() {
 
             previousTuneLeftPressed = tuneLeftPressed;
             previousTuneRightPressed = tuneRightPressed;
+
+            // Up arrow widens filter. Down arrow narrows filter.
+            bool bandwidthUpPressed = glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS;
+
+            bool bandwidthDownPressed = glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
+
+            if (camera.isFocusedOn(FocusTarget::Radio)) {
+                int previousBandwidth = radio.getBandwidthKHz();
+
+                if (bandwidthUpPressed && !previousBandwidthUpPressed) {
+                    radio.adjustBandwidth(1);
+                }
+
+                if (bandwidthDownPressed && !previousBandwidthDownPressed) {
+                    radio.adjustBandwidth(-1);
+                }
+
+                if (radio.getBandwidthKHz() != previousBandwidth) {
+                    SignalReading reading = signalEnvironment.sample(
+                        radio.getFrequencyKHz(),
+                        radio.getBandwidthKHz()
+                    );
+
+                    std::cout << "Receiver bandwidth: "
+                        << radio.getBandwidthKHz()
+                        << " kHz | Clarity: "
+                        << std::fixed << std::setprecision(0)
+                        << reading.clarity * 100.0f
+                        << "% | Content: "
+                        << reading.contentRetention * 100.0f
+                        << "% | Usable quality: "
+                        << reading.usableQuality * 100.0f
+                        << "%\n";
+                }
+            }
+
+            previousBandwidthUpPressed = bandwidthUpPressed;
+            previousBandwidthDownPressed = bandwidthDownPressed;
 
 
             int width, height;
@@ -421,7 +462,10 @@ int main() {
 
                 // Sample signal whenever radio frequency changes.
                 if (radio.getFrequencyKHz() != frequencyBeforeInput) {
-                    SignalReading reading = signalEnvironment.sample(radio.getFrequencyKHz());
+                    SignalReading reading = signalEnvironment.sample(
+                        radio.getFrequencyKHz(),
+                        radio.getBandwidthKHz()
+                    );
 
                     std::cout << std::fixed
                         << std::setprecision(3)
@@ -476,7 +520,10 @@ int main() {
                 room.setFineTuneRotation(-static_cast<float>(radio.getFineOffsetKHz()) * degreesPerFineKHz);
 
                 // Sample radio's current frequency every frame.
-                SignalReading reading = signalEnvironment.sample(radio.getFrequencyKHz());
+                SignalReading reading = signalEnvironment.sample(
+                    radio.getFrequencyKHz(),
+                    radio.getBandwidthKHz()
+                );
 
                 // Only indicate success when a real transmission is detected and receiver is precisely aligned.
                 bool perfectlyTuned = reading.strength > 0.1f && reading.fineLock >= 0.999f;
@@ -501,6 +548,11 @@ int main() {
                 crtShader.setInt(
                     "uClarityMilli",
                     static_cast<int>(reading.clarity * 1000.0f)
+                );
+
+                crtShader.setInt(
+                    "uContentMilli",
+                    static_cast<int>(reading.contentRetention * 1000.0f)
                 );
 
                 crtShader.setInt(

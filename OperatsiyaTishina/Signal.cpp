@@ -3,18 +3,25 @@
 #include <algorithm>
 #include <cmath>
 
-SignalReading SignalEnvironment::sample(int frequencyKHz) const {
+
+
+SignalReading SignalEnvironment::sample(
+    int frequencyKHz,
+    int bandwidthKHz
+) const {
     float totalPower = 0.0f;
     float strongestPower = 0.0f;
 
-    // Frequency separation from strongest received transmission.
     int strongestSeparationKHz = 0;
+    int strongestRequiredBandwidthKHz = 0;
 
-    // Calculate contribution from each transmission.
+    // Half-width of the selected receiver filter.
+    float halfBandwidth = std::max(1.0f, static_cast<float>(bandwidthKHz) * 0.5f);
+
     for (const Transmission& transmission : transmissions) {
         int separationKHz = std::abs(frequencyKHz - transmission.frequencyKHz);
 
-        // Signal strength decreases with frequency separation.
+        // Broad response used to detect nearby transmissions.
         float tuningMatch = std::clamp(
             1.0f -
             static_cast<float>(separationKHz) /
@@ -23,41 +30,62 @@ SignalReading SignalEnvironment::sample(int frequencyKHz) const {
             1.0f
         );
 
-        float receivedPower = tuningMatch * transmission.power;
+        // Fourth-order filter response.
+        // Nearby transmissions are increasingly rejected as the receiver bandwidth becomes narrower.
+        float ratio = static_cast<float>(separationKHz) / halfBandwidth;
+
+        float ratioSquared = ratio * ratio;
+
+        float filterWeight = 1.0f / (1.0f + ratioSquared * ratioSquared);
+
+        float receivedPower =
+            tuningMatch *
+            transmission.power *
+            filterWeight;
 
         totalPower += receivedPower;
 
+        // Remember which transmission currently dominates.
         if (receivedPower > strongestPower) {
             strongestPower = receivedPower;
             strongestSeparationKHz = separationKHz;
+
+            strongestRequiredBandwidthKHz = transmission.requiredBandwidthKHz;
         }
     }
 
     SignalReading reading;
 
-    // Total received signal strength. Limited to 0–1.
     reading.strength = std::clamp(
         totalPower,
         0.0f,
         1.0f
     );
 
-    // Other transmissions contribute interference.
-    float interference = totalPower - strongestPower;
+    // Wider filtering admits more background noise.
+    float bandwidthFraction = std::clamp(
+        (static_cast<float>(bandwidthKHz) - 20.0f) /
+        180.0f,
+        0.0f,
+        1.0f
+    );
 
-    // Clarity depends on strongest signal compared with background noise and competing transmissions.
+    reading.noiseFloor = 0.04f + bandwidthFraction * 0.10f;
+
+    // Energy from competing transmissions.
+    float interference = std::max(0.0f, totalPower - strongestPower);
+
     if (strongestPower > 0.0f) {
+        // Cleanliness of the received signal.
         reading.clarity = strongestPower / (
             strongestPower +
             reading.noiseFloor +
             interference
             );
-    }
 
-    // Fine alignment uses a much narrower range than main signal-strength calculation.
-    constexpr float fineLockRangeKHz = 10.0f;
+        // Precision of frequency alignment.
+        constexpr float fineLockRangeKHz = 10.0f;
 
-    if (strongestPower > 0.0f) {
         reading.fineLock = std::clamp(
             1.0f -
             static_cast<float>(strongestSeparationKHz) /
@@ -65,7 +93,25 @@ SignalReading SignalEnvironment::sample(int frequencyKHz) const {
             0.0f,
             1.0f
         );
+
+        // An overly narrow filter removes useful content.
+        if (strongestRequiredBandwidthKHz > 0) {
+            reading.contentRetention = std::clamp(
+                static_cast<float>(bandwidthKHz) /
+                static_cast<float>(strongestRequiredBandwidthKHz),
+                0.0f,
+                1.0f
+            );
+        }
+
+        // Usable reception requires a clean, complete, accurately tuned transmission.
+        reading.usableQuality =
+            reading.clarity *
+            reading.contentRetention *
+            reading.fineLock;
     }
 
     return reading;
 }
+
+

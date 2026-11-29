@@ -7,6 +7,9 @@ struct Transmission {
     int frequencyKHz;
     int detectionRangeKHz;
     float power;
+
+    // Minimum bandwidth needed to retain all useful information.
+    int requiredBandwidthKHz;
 };
 
 // Values returned by radio signal simulation.
@@ -17,18 +20,31 @@ struct SignalReading {
 
     // Precision of frequency alignment from 0 to 1.
     float fineLock = 0.0f;
+
+    float contentRetention = 0.0f;
+    float usableQuality = 0.0f;
 };
 
 class SignalEnvironment {
 public:
     // Sample the signals received at a given frequency.
-    SignalReading sample(int frequencyKHz) const;
+    SignalReading sample(int frequencyKHz, int bandwidthKHz) const;
 
 private:
     // Temporary test transmissions. These will eventually be defined by game missions.
-    const std::array<Transmission, 3> transmissions{ {
-        { 6532, 175, 1.00f },
-        { 8425, 200, 0.70f },
-        { 10900, 150, 1.00f }
+    const std::array<Transmission, 4> transmissions{ {
+            // Frequency, detection range, power, required bandwidth.
+
+            // First playable test: interference nearby.
+            { 6532, 175, 1.00f, 40 },
+
+            // Competing narrowband transmission.
+            { 6570, 160, 0.65f, 20 },
+
+            // Wider encoded transmission.
+            { 8425, 200, 0.70f, 80 },
+
+            // Wideband transmission.
+            { 10900, 150, 1.00f, 100 }
     } };
 };

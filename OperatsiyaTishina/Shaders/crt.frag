@@ -8,6 +8,7 @@ out vec4 FragColor;
 uniform int uSignalMilli;
 uniform int uClarityMilli;
 uniform int uFineLockMilli;
+uniform int uContentMilli;
 uniform int uGainMilli;
 uniform int uTimeMilli;
 
@@ -24,6 +25,9 @@ void main() {
     float clarity = clamp(float(uClarityMilli) / 1000.0, 0.0, 1.0);
 
     float fineLock = clamp(float(uFineLockMilli) / 1000.0, 0.0, 1.0);
+
+    // How much of transmission survives bandwidth filtering.
+    float contentRetention = clamp(float(uContentMilli) / 1000.0, 0.0, 1.0);
 
     float time = float(uTimeMilli) / 1000.0;
 
@@ -42,10 +46,19 @@ void main() {
     }
 
     // Main transmission waveform.
-    float carrier =
-        sin(uv.x * 36.0 - time * 3.0) * 0.65 +
-        sin(uv.x * 112.0 + time * 6.0) * 0.25 +
-        sin(uv.x * 210.0 - time * 2.0) * 0.10;
+    // Broad waveform component survives narrow filtering.
+    float lowFrequency = sin(uv.x * 36.0 - time * 3.0) * 0.65;
+
+    // Narrow filtering progressively removes finer details.
+    float middleFrequency =
+        sin(uv.x * 112.0 + time * 6.0) *
+        0.25 * contentRetention;
+
+    float highFrequency =
+        sin(uv.x * 210.0 - time * 2.0) *
+        0.10 * contentRetention * contentRetention;
+
+    float carrier = lowFrequency + middleFrequency + highFrequency;
 
     // Changing electrical interference.
     float noise = randomValue(vec2(
@@ -60,7 +73,14 @@ void main() {
     float detuning = (1.0 - fineLock) * detectableSignal;
 
     // Add extra noise when the receiver is slightly mistuned.
-    float interference = noise * (0.025 + (1.0 - clarity) * 0.075 + detuning * 0.070) * gain;
+    float interference =
+        noise *
+        (
+            0.025 +
+            (1.0 - clarity) * 0.17 +
+            detuning * 0.070
+        ) *
+        gain;
 
     // Mistuning introduces moving distortion.
     float frequencyDrift = (
@@ -83,6 +103,25 @@ void main() {
 
     // Softer glow surrounding trace.
     float glow = exp(-distanceToTrace * 70.0);
+
+    // Amount of useful information removed by filtering.
+    float informationLoss = (1.0 - contentRetention) * detectableSignal;
+
+    // Divide the waveform into short sections.
+    float section = floor(uv.x * 36.0);
+
+    // Some sections become faint when content is missing.
+    float missingSection = step(
+        0.52,
+        randomValue(vec2(section, floor(time * 2.0)))
+    );
+
+    // Preserve the normal trace when information is complete.
+    float traceVisibility = clamp(
+        1.0 - informationLoss * missingSection * 1.85,
+        0.10,
+        1.0
+    );
 
     // Dim oscilloscope-style measurement grid.
     float gridX = 1.0 - smoothstep(
@@ -118,8 +157,12 @@ void main() {
     float brightness =
         0.012 +
         grid * 0.045 +
-        core * (0.05 + strength * gain * 0.85) +
-        glow * (0.04 + strength * gain * 0.14) +
+        core *
+            (0.05 + strength * gain * 0.85) *
+            traceVisibility +
+        glow *
+            (0.04 + strength * gain * 0.14) *
+            traceVisibility +
         staticNoise * 0.025 * gain;
 
     vec3 phosphor = vec3(0.08, 0.95, 0.38);

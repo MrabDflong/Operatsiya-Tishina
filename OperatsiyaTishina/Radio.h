@@ -19,6 +19,12 @@ public:
     // Return fine-tuning offset.
     int getFineOffsetKHz() const;
 
+    // Adjust receiver's filter bandwidth.
+    void adjustBandwidth(int steps);
+
+    // Current bandwidth in kilohertz.
+    int getBandwidthKHz() const;
+
     // Adjust receiver gain in 10% increments.
     void adjustGain(int steps);
     int getGainPercent() const;
@@ -27,6 +33,11 @@ private:
     int coarseFrequencyKHz = 6400;
     int fineOffsetKHz = 0;
     int gainPercent = 100;
+    int bandwidthKHz = 160;
+
+    static constexpr int minBandwidthKHz = 20;
+    static constexpr int maxBandwidthKHz = 200;
+    static constexpr int bandwidthStepKHz = 20;
 
     static constexpr int minFrequencyKHz = 3000;
     static constexpr int maxFrequencyKHz = 12000;

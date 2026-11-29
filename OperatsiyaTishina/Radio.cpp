@@ -58,3 +58,15 @@ void Radio::adjustGain(int steps) {
 int Radio::getGainPercent() const {
     return gainPercent;
 }
+
+void Radio::adjustBandwidth(int steps) {
+    bandwidthKHz = std::clamp(
+        bandwidthKHz + steps * bandwidthStepKHz,
+        minBandwidthKHz,
+        maxBandwidthKHz
+    );
+}
+
+int Radio::getBandwidthKHz() const {
+    return bandwidthKHz;
+}
