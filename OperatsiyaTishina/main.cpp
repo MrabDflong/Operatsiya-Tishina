@@ -9,6 +9,7 @@
 #include "Camera.h"
 #include "Radio.h"
 #include "Signal.h"
+#include "RadioAudio.h"
 
 #include <iostream>
 #include <iomanip>
@@ -65,6 +66,8 @@ int main() {
         Camera camera;
         Radio radio;
         SignalEnvironment signalEnvironment;
+        
+        RadioAudio radioAudio;
 
         // Track key presses to avoid repeated tuning every frame.
         bool previousTuneLeftPressed = false;
@@ -73,6 +76,8 @@ int main() {
 
         bool previousBandwidthUpPressed = false;
         bool previousBandwidthDownPressed = false;
+
+        bool previousMutePressed = false;
 
         // Track mouse dragging on the radio's tuning knob.
         bool draggingTuningKnob = false;
@@ -88,6 +93,11 @@ int main() {
         bool draggingFineTuneKnob = false;
         double lastFineDragMouseX = 0.0;
         double accumulatedFineDragX = 0.0;
+
+        // Bandwidth knob dragging.
+        bool bandwidthDragging = false;
+        double bandwidthDragStartX = 0.0;
+        int bandwidthDragStartKHz = 160;
 
 
         // Allow GLFW to access camera for scrolling.
@@ -144,7 +154,30 @@ int main() {
 
             bool bandwidthDownPressed = glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
 
-            if (camera.isFocusedOn(FocusTarget::Radio)) {
+            //Mute
+            bool mutePressed = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
+
+            if (mutePressed && !previousMutePressed) {
+                radioAudio.toggleMute();
+
+                bool nowMuted = radioAudio.isMuted();
+
+                std::cout << (nowMuted ? "Radio muted.\n" : "Radio unmuted.\n");
+
+                glfwSetWindowTitle(
+                    window,
+                    nowMuted
+                    ? "Operatsiya Tishina [MUTED]"
+                    : "Operatsiya Tishina"
+                );
+            }
+
+            previousMutePressed = mutePressed;
+
+            // Allow bandwidth adjustment from both radio and monitor views.
+            if (camera.isFocusedOn(FocusTarget::Radio) ||
+                camera.isFocusedOn(FocusTarget::Monitor)) {
+
                 int previousBandwidth = radio.getBandwidthKHz();
 
                 if (bandwidthUpPressed && !previousBandwidthUpPressed) {
@@ -216,10 +249,7 @@ int main() {
 
                             // Gain control: right-hand knob above the main tuning dial.
                             bool isGainKnob =
-                                // Main knob and collar.
                                 name.rfind("Beat_Frequency", 0) == 0 ||
-
-                                // Decorative parts belonging to this knob.
                                 (name.rfind("Grip ", 0) == 0 && name.find(".005") != std::string::npos);
 
                             // Fine-tuning control: left-hand knob above the main dial.
@@ -233,6 +263,13 @@ int main() {
                                 name.rfind("Tune ", 0) == 0 ||
                                 (name.rfind("Grip ", 0) == 0 &&
                                     name.find(".006") != std::string::npos);
+
+
+                            // Bandwidth knob: Grip index.011 and inset cap.011.
+                            bool isBandwidthKnob =
+                                name.rfind("Grip ", 0) == 0 &&
+                                (name.find("index.011") != std::string::npos ||
+                                    name.find("inset cap.011") != std::string::npos);
 
                             if (isTuningKnob && camera.isFocusedOn(FocusTarget::Radio)) {
                                 draggingTuningKnob = true;
@@ -258,12 +295,30 @@ int main() {
                                 // Only operate one knob at a time.
                                 draggingTuningKnob = false;
                                 draggingGainKnob = false;
-
+                                bandwidthDragging = false;
                                 lastFineDragMouseX = mouseX;
                                 accumulatedFineDragX = 0.0;
 
                                 std::cout << "Fine-tuning knob selected.\n";
                             }
+
+                            // Bandwidth knob click handling.
+                            if (isBandwidthKnob && (camera.isFocusedOn(FocusTarget::Radio) || camera.isFocusedOn(FocusTarget::Monitor))) {
+
+                                bandwidthDragging = true;
+
+                                // Only operate one knob at a time.
+                                draggingTuningKnob = false;
+                                draggingGainKnob = false;
+                                draggingFineTuneKnob = false;
+
+                                // Remember horizontal mouse position.
+                                bandwidthDragStartX = mouseX;
+                                bandwidthDragStartKHz = radio.getBandwidthKHz();
+
+                                std::cout << "Bandwidth knob selected.\n";
+                            }
+
 
                             // Categorise interactive objects by their Blender names.
                             bool isMap =
@@ -281,9 +336,13 @@ int main() {
                                 name.find("Modular") != std::string::npos ||
                                 isTuningKnob ||
                                 isGainKnob ||
-                                isFineTuneKnob;
+                                isFineTuneKnob ||
+                                isBandwidthKnob;
 
-                            if (isMap || isMonitor || isRadio) {
+                            // Keep the current monitor view when operating its bandwidth knob.
+                            bool keepMonitorFocus = isBandwidthKnob && camera.isFocusedOn(FocusTarget::Monitor);
+
+                            if ((isMap || isMonitor || isRadio) && !keepMonitorFocus) {
                                 FocusTarget target = FocusTarget::Radio;
                                 std::string anchorName;
                                 bool includeNumberedVariants = false;
@@ -345,8 +404,8 @@ int main() {
                 }
 
                 // Stop dragging when button is released or player leaves focused radio view.
+                // The three main radio knobs require Radio focus.
                 if (!mouseLeftPressed || !camera.isFocusedOn(FocusTarget::Radio)) {
-
                     draggingTuningKnob = false;
                     accumulatedDragX = 0.0;
 
@@ -355,6 +414,15 @@ int main() {
 
                     draggingFineTuneKnob = false;
                     accumulatedFineDragX = 0.0;
+                }
+
+                // Bandwidth can be adjusted from either Radio or Monitor focus.
+                bool canUseBandwidth =
+                    camera.isFocusedOn(FocusTarget::Radio) ||
+                    camera.isFocusedOn(FocusTarget::Monitor);
+
+                if (!mouseLeftPressed || !canUseBandwidth) {
+                    bandwidthDragging = false;
                 }
 
                 // Adjust radio frequency while dragging knob.
@@ -457,6 +525,41 @@ int main() {
                     }
                 }
 
+                if (bandwidthDragging) {
+                    bool leftHeld = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+
+                    if (!leftHeld) {
+                        bandwidthDragging = false;
+                    }
+                    else {
+                        double mouseX = 0.0;
+                        double mouseY = 0.0;
+
+                        glfwGetCursorPos(window, &mouseX, &mouseY);
+
+                        constexpr double pixelsPerStep = 12.0;
+                        constexpr int kHzPerStep = 20;
+
+                        int steps = static_cast<int>((mouseX - bandwidthDragStartX) / pixelsPerStep);
+
+                        int targetBandwidth = std::clamp(
+                            bandwidthDragStartKHz + steps * kHzPerStep,
+                            20,
+                            200
+                        );
+
+                        int deltaSteps = (targetBandwidth - radio.getBandwidthKHz()) / kHzPerStep;
+
+                        if (deltaSteps != 0) {
+                            radio.adjustBandwidth(deltaSteps);
+
+                            std::cout << "Receiver bandwidth: "
+                                << radio.getBandwidthKHz()
+                                << " kHz\n";
+                        }
+                    }
+                }
+
 
                 previousMouseLeftPressed = mouseLeftPressed;
 
@@ -519,10 +622,29 @@ int main() {
 
                 room.setFineTuneRotation(-static_cast<float>(radio.getFineOffsetKHz()) * degreesPerFineKHz);
 
+
+                //Bandwidth
+                // Centre knob between its minimum and maximum bandwidth.
+                constexpr float bandwidthCentreKHz = 110.0f;
+                constexpr float bandwidthStepKHz = 20.0f;
+                constexpr float degreesPerBandwidthStep = 12.0f;
+
+                float bandwidthSteps = (static_cast<float>(radio.getBandwidthKHz()) - bandwidthCentreKHz) / bandwidthStepKHz;
+
+                // Both extremes are equally far from the original orientation.
+                room.setBandwidthRotation( -bandwidthSteps * degreesPerBandwidthStep);
+
+
                 // Sample radio's current frequency every frame.
                 SignalReading reading = signalEnvironment.sample(
                     radio.getFrequencyKHz(),
                     radio.getBandwidthKHz()
+                );
+
+                // Keep audio synchronised with receiver.
+                radioAudio.update(
+                    reading,
+                    radio.getGainPercent()
                 );
 
                 // Only indicate success when a real transmission is detected and receiver is precisely aligned.

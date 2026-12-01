@@ -40,6 +40,8 @@ public:
     // Set visual rotation of radio fine-tuning knob.
     void setFineTuneRotation(float degrees);
 
+    void setBandwidthRotation(float degrees);
+
     // Return nearest object intersected by a ray.
     std::optional<PickResult> pick(
         const aiVector3D& origin,
@@ -97,6 +99,14 @@ private:
     aiVector3D fineTunePivot = aiVector3D(0.0f, 0.0f, 0.0f);
 
     bool fineTunePivotReady = false;
+
+
+    // Bandwidth knob animation state.
+    aiVector3D bandwidthPivot{};
+
+    bool bandwidthPivotReady = false;
+
+    float bandwidthAngleRadians = 0.0f;
 
 
     // Store each loaded image once.

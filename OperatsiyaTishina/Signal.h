@@ -23,6 +23,9 @@ struct SignalReading {
 
     float contentRetention = 0.0f;
     float usableQuality = 0.0f;
+
+    // Centre frequency of the selected transmission. Zero means no transmission has been selected.
+    int transmissionFrequencyKHz = 0;
 };
 
 class SignalEnvironment {

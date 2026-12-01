@@ -61,6 +61,15 @@ namespace {
 
         return isFineBody || isFineGrip;
     }
+
+    bool isRotatingBandwidthMesh(const std::string& name) {
+        if (name.rfind("Grip ", 0) != 0) {
+            return false;
+        }
+
+        return name.find("index.011") != std::string::npos ||
+            name.find("inset cap.011") != std::string::npos;
+    }
 }
 
 
@@ -472,6 +481,22 @@ void Model::draw(const Shader& shader, const Shader* crtShader) const {
         }
 
 
+        if (bandwidthPivotReady && isRotatingBandwidthMesh(mesh.name)) {
+            float c = std::cos(bandwidthAngleRadians);
+            float s = std::sin(bandwidthAngleRadians);
+
+            meshTransform.a1 = c;
+            meshTransform.a2 = -s;
+
+            meshTransform.b1 = s;
+            meshTransform.b2 = c;
+
+            meshTransform.a4 = bandwidthPivot.x - c * bandwidthPivot.x + s * bandwidthPivot.y;
+
+            meshTransform.b4 = bandwidthPivot.y - s * bandwidthPivot.x - c * bandwidthPivot.y;
+        }
+
+
         // Send this mesh's transformation to vertex shader.
         activeShader.setMat4("uMeshTransform", &meshTransform.a1);
 
@@ -582,6 +607,23 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
             localOrigin.x = fineTunePivot.x + c * x + s * y;
 
             localOrigin.y = fineTunePivot.y - s * x + c * y;
+
+            localDirection.x = c * direction.x + s * direction.y;
+
+            localDirection.y = -s * direction.x + c * direction.y;
+        }
+
+
+        if (bandwidthPivotReady && isRotatingBandwidthMesh(mesh.name)) {
+            float c = std::cos(bandwidthAngleRadians);
+            float s = std::sin(bandwidthAngleRadians);
+
+            float x = origin.x - bandwidthPivot.x;
+            float y = origin.y - bandwidthPivot.y;
+
+            localOrigin.x = bandwidthPivot.x + c * x + s * y;
+
+            localOrigin.y = bandwidthPivot.y - s * x + c * y;
 
             localDirection.x = c * direction.x + s * direction.y;
 
@@ -788,4 +830,53 @@ void Model::setFineTuneRotation(float degrees) {
 
     fineTuneAngleRadians = degrees * pi / 180.0f;
 }
+
+
+
+void Model::setBandwidthRotation(float degrees) {
+    if (!bandwidthPivotReady) {
+        const float limit = std::numeric_limits<float>::max();
+
+        aiVector3D minimum(limit, limit, limit);
+        aiVector3D maximum(-limit, -limit, -limit);
+
+        bool found = false;
+
+        for (const Mesh& mesh : meshes) {
+            bool isCap =
+                mesh.name.rfind("Grip ", 0) == 0 &&
+                mesh.name.find("inset cap.011") != std::string::npos;
+
+            if (!isCap) {
+                continue;
+            }
+
+            for (const aiVector3D& position : mesh.positions) {
+                minimum.x = std::min(minimum.x, position.x);
+                minimum.y = std::min(minimum.y, position.y);
+                minimum.z = std::min(minimum.z, position.z);
+
+                maximum.x = std::max(maximum.x, position.x);
+                maximum.y = std::max(maximum.y, position.y);
+                maximum.z = std::max(maximum.z, position.z);
+
+                found = true;
+            }
+        }
+
+        if (found) {
+            bandwidthPivot = (minimum + maximum) * 0.5f;
+            bandwidthPivotReady = true;
+        }
+        else {
+            std::cerr << "Warning: Bandwidth knob cap not found.\n";
+            return;
+        }
+    }
+
+    constexpr float pi = 3.14159265358979323846f;
+
+    bandwidthAngleRadians = degrees * pi / 180.0f;
+}
+
 

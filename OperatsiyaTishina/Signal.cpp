@@ -2,26 +2,27 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 
 
-SignalReading SignalEnvironment::sample(
-    int frequencyKHz,
-    int bandwidthKHz
-) const {
+
+SignalReading SignalEnvironment::sample(int frequencyKHz, int bandwidthKHz) const {
     float totalPower = 0.0f;
-    float strongestPower = 0.0f;
+    float selectedPower = 0.0f;
 
-    int strongestSeparationKHz = 0;
-    int strongestRequiredBandwidthKHz = 0;
+    int closestSeparationKHz = std::numeric_limits<int>::max();
+    int selectedRequiredBandwidthKHz = 0;
+    int selectedFrequencyKHz = 0;
 
-    // Half-width of the selected receiver filter.
-    float halfBandwidth = std::max(1.0f, static_cast<float>(bandwidthKHz) * 0.5f);
+    float halfBandwidth = std::max(
+        1.0f,
+        static_cast<float>(bandwidthKHz) * 0.5f
+    );
 
     for (const Transmission& transmission : transmissions) {
         int separationKHz = std::abs(frequencyKHz - transmission.frequencyKHz);
 
-        // Broad response used to detect nearby transmissions.
         float tuningMatch = std::clamp(
             1.0f -
             static_cast<float>(separationKHz) /
@@ -30,8 +31,6 @@ SignalReading SignalEnvironment::sample(
             1.0f
         );
 
-        // Fourth-order filter response.
-        // Nearby transmissions are increasingly rejected as the receiver bandwidth becomes narrower.
         float ratio = static_cast<float>(separationKHz) / halfBandwidth;
 
         float ratioSquared = ratio * ratio;
@@ -45,12 +44,20 @@ SignalReading SignalEnvironment::sample(
 
         totalPower += receivedPower;
 
-        // Remember which transmission currently dominates.
-        if (receivedPower > strongestPower) {
-            strongestPower = receivedPower;
-            strongestSeparationKHz = separationKHz;
+        // Prefer nearest station that is actually detectable. On an equal-distance tie, prefer stronger one.
+        constexpr float detectionThreshold = 0.001f;
 
-            strongestRequiredBandwidthKHz = transmission.requiredBandwidthKHz;
+        if (receivedPower > detectionThreshold &&
+            (separationKHz < closestSeparationKHz ||
+                (separationKHz == closestSeparationKHz &&
+                    receivedPower > selectedPower))) {
+
+            selectedPower = receivedPower;
+            closestSeparationKHz = separationKHz;
+
+            selectedRequiredBandwidthKHz = transmission.requiredBandwidthKHz;
+
+            selectedFrequencyKHz = transmission.frequencyKHz;
         }
     }
 
@@ -62,7 +69,6 @@ SignalReading SignalEnvironment::sample(
         1.0f
     );
 
-    // Wider filtering admits more background noise.
     float bandwidthFraction = std::clamp(
         (static_cast<float>(bandwidthKHz) - 20.0f) /
         180.0f,
@@ -72,46 +78,45 @@ SignalReading SignalEnvironment::sample(
 
     reading.noiseFloor = 0.04f + bandwidthFraction * 0.10f;
 
-    // Energy from competing transmissions.
-    float interference = std::max(0.0f, totalPower - strongestPower);
+    if (selectedFrequencyKHz != 0) {
+        reading.transmissionFrequencyKHz = selectedFrequencyKHz;
 
-    if (strongestPower > 0.0f) {
-        // Cleanliness of the received signal.
-        reading.clarity = strongestPower / (
-            strongestPower +
+        // All other received power counts as interference.
+        float interference = std::max(
+            0.0f,
+            totalPower - selectedPower
+        );
+
+        reading.clarity = selectedPower / (
+            selectedPower +
             reading.noiseFloor +
             interference
             );
 
-        // Precision of frequency alignment.
         constexpr float fineLockRangeKHz = 10.0f;
 
         reading.fineLock = std::clamp(
             1.0f -
-            static_cast<float>(strongestSeparationKHz) /
+            static_cast<float>(closestSeparationKHz) /
             fineLockRangeKHz,
             0.0f,
             1.0f
         );
 
-        // An overly narrow filter removes useful content.
-        if (strongestRequiredBandwidthKHz > 0) {
+        if (selectedRequiredBandwidthKHz > 0) {
             reading.contentRetention = std::clamp(
                 static_cast<float>(bandwidthKHz) /
-                static_cast<float>(strongestRequiredBandwidthKHz),
+                static_cast<float>(selectedRequiredBandwidthKHz),
                 0.0f,
                 1.0f
             );
         }
 
-        // Usable reception requires a clean, complete, accurately tuned transmission.
-        reading.usableQuality =
-            reading.clarity *
-            reading.contentRetention *
-            reading.fineLock;
+        reading.usableQuality = reading.clarity * reading.contentRetention * reading.fineLock;
     }
 
     return reading;
 }
+
 
 

@@ -1,0 +1,310 @@
+#include "RadioAudio.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+
+namespace {
+    constexpr float pi = 3.14159265358979323846f;
+    constexpr float sampleRate = 48000.0f;
+}
+
+RadioAudio::RadioAudio() {
+    // Load WAV.
+    loadVoice("../Assets/Audio/Interception_01.wav");
+
+    ma_device_config config = ma_device_config_init(ma_device_type_playback);
+
+    config.playback.format = ma_format_f32;
+    config.playback.channels = 2;
+    config.sampleRate = static_cast<ma_uint32>(sampleRate);
+
+    config.dataCallback = RadioAudio::dataCallback;
+    config.pUserData = this;
+
+    if (ma_device_init(nullptr, &config, &device) != MA_SUCCESS) {
+        std::cerr << "Warning: Could not initialise radio audio.\n";
+        return;
+    }
+
+    if (ma_device_start(&device) != MA_SUCCESS) {
+        std::cerr << "Warning: Could not start radio audio.\n";
+
+        ma_device_uninit(&device);
+        return;
+    }
+
+    deviceReady = true;
+
+    std::cout << "Radio audio initialised.\n";
+}
+
+RadioAudio::~RadioAudio() {
+    if (deviceReady) {
+        ma_device_uninit(&device);
+    }
+}
+
+void RadioAudio::loadVoice(const char* path) {
+    ma_decoder_config config = ma_decoder_config_init(
+        ma_format_f32,
+        1,
+        static_cast<ma_uint32>(sampleRate)
+    );
+
+    ma_decoder decoder{};
+
+    if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) {
+        std::cerr << "Warning: Voice recording not found: " << path << '\n';
+        return;
+    }
+
+    // Decode recording into memory in small chunks.
+    constexpr std::size_t chunkSize = 4096;
+
+    std::array<float, chunkSize> chunk{};
+
+    while (true) {
+        ma_uint64 framesRead = 0;
+
+        ma_result result = ma_decoder_read_pcm_frames(
+            &decoder,
+            chunk.data(),
+            static_cast<ma_uint64>(chunk.size()),
+            &framesRead
+        );
+
+        if (framesRead > 0) {
+            voiceSamples.insert(
+                voiceSamples.end(),
+                chunk.data(),
+                chunk.data() + static_cast<std::size_t>(framesRead)
+            );
+        }
+
+        if (result != MA_SUCCESS || framesRead < chunk.size()) {
+            break;
+        }
+    }
+
+    ma_decoder_uninit(&decoder);
+
+    if (voiceSamples.empty()) {
+        std::cerr << "Warning: Voice recording contains no samples.\n";
+        return;
+    }
+
+    std::cout << "Voice recording loaded: " << static_cast<float>(voiceSamples.size()) / sampleRate << " seconds.\n";
+}
+
+void RadioAudio::update(const SignalReading& reading, int gainPercent) {
+    targetStationKHz.store(reading.transmissionFrequencyKHz);
+
+    targetStrength.store(reading.strength);
+    targetClarity.store(reading.clarity);
+    targetFineLock.store(reading.fineLock);
+    targetContent.store(reading.contentRetention);
+
+    targetGain.store(static_cast<float>(gainPercent) / 100.0f);
+
+
+    float toneHz = 560.0f;
+
+    switch (reading.transmissionFrequencyKHz) {
+    case 6570:
+        toneHz = 730.0f;
+        break;
+
+    case 8425:
+        toneHz = 880.0f;
+        break;
+
+    case 10900:
+        toneHz = 1040.0f;
+        break;
+
+    default:
+        toneHz = 560.0f;
+        break;
+    }
+
+    targetToneHz.store(toneHz);
+}
+
+void RadioAudio::toggleMute() {
+    muted.store(!muted.load());
+}
+
+bool RadioAudio::isMuted() const {
+    return muted.load();
+}
+
+
+void RadioAudio::dataCallback(ma_device* device, void* output, const void* input, ma_uint32 frameCount) {
+    (void)input;
+
+    RadioAudio* audio = static_cast<RadioAudio*>(device->pUserData);
+
+    audio->generateSamples(static_cast<float*>(output), frameCount);
+}
+
+void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
+    // Read latest receiver state.
+    int stationKHz = targetStationKHz.load();
+
+    float strength = std::clamp(
+        targetStrength.load(), 0.0f, 1.0f
+    );
+
+    float clarity = std::clamp(
+        targetClarity.load(), 0.0f, 1.0f
+    );
+
+    float fineLock = std::clamp(
+        targetFineLock.load(), 0.0f, 1.0f
+    );
+
+    float content = std::clamp(
+        targetContent.load(), 0.0f, 1.0f
+    );
+
+    float gain = std::clamp(
+        targetGain.load(), 0.0f, 2.0f
+    );
+
+    float targetMuteLevel = muted.load() ? 0.0f : 1.0f;
+
+    float toneHz = targetToneHz.load();
+
+    bool isVoiceStation = stationKHz == 6532 && !voiceSamples.empty();
+
+    bool isToneStation = stationKHz != 0 && !isVoiceStation;
+
+    float receptionLevel =
+        strength *
+        (0.15f + 0.85f * fineLock) *
+        gain;
+
+
+    // Convert signal clarity into an interference amount.
+    // Above 90% clarity, interference is minimal.
+    // Below approximately 62%, interference is severe.
+    float interferenceAmount = std::clamp(
+        (0.90f - clarity) / 0.28f,
+        0.0f,
+        1.0f
+    );
+
+    // Competing signals partly obscure the desired voice.
+    float desiredVoiceLevel = isVoiceStation ? receptionLevel * (0.72f - 0.35f * interferenceAmount) : 0.0f;
+
+    float desiredToneLevel = isToneStation ? receptionLevel * 0.18f : 0.0f;
+
+    // Base radio static when no station is selected.
+    float desiredNoise = 0.075f * gain;
+
+    // When receiving a station, interference adds a much stronger layer of static that masks the speech.
+    if (stationKHz != 0 && strength > 0.03f) {
+        desiredNoise =
+            (0.025f + interferenceAmount * 0.30f) *
+            gain;
+    }
+
+
+    // At insufficient bandwidth, remove important high-frequency components of spoken message.
+    float desiredCutoffHz = 3400.0f;
+
+    if (content < 0.999f) {
+        desiredCutoffHz = 350.0f + content * 600.0f;
+    }
+
+    for (ma_uint32 i = 0; i < frameCount; ++i) {
+        smoothedVoiceLevel += (desiredVoiceLevel - smoothedVoiceLevel) * 0.001f;
+
+        smoothedToneLevel += (desiredToneLevel - smoothedToneLevel) * 0.001f;
+
+        smoothedNoise += (desiredNoise - smoothedNoise) * 0.001f;
+
+        smoothedCutoffHz += (desiredCutoffHz - smoothedCutoffHz) * 0.0007f;
+
+        randomState = randomState * 1664525u + 1013904223u;
+
+        float noise = static_cast<float>(randomState >> 8) / 8388608.0f - 1.0f;
+
+        float time = static_cast<float>(sampleCounter) / sampleRate;
+
+        // -------------------------------------------------
+        // First intercepted voice transmission
+        // -------------------------------------------------
+
+        float voiceSample = 0.0f;
+
+        if (!voiceSamples.empty()) {
+            // Advance the broadcast even when not tuned to it.
+            voiceSample = voiceSamples[voiceCursor];
+
+            ++voiceCursor;
+
+            if (voiceCursor >= voiceSamples.size()) {
+                voiceCursor = 0;
+            }
+        }
+
+        float filterCoefficient = (2.0f * pi * smoothedCutoffHz) / (sampleRate + 2.0f * pi * smoothedCutoffHz);
+
+        voiceFilterState += filterCoefficient * (voiceSample - voiceFilterState);
+
+        float filteredVoice = voiceFilterState * smoothedVoiceLevel;
+
+        // -------------------------------------------------
+        // Other stations' temporary electronic test tones
+        // -------------------------------------------------
+
+        float pulseTime = std::fmod(time, 1.5f);
+
+        float gate = (
+            pulseTime < 0.30f ||
+            (pulseTime >= 0.48f && pulseTime < 0.78f)
+            ) ? 1.0f : 0.0f;
+
+        smoothedGate += (gate - smoothedGate) * 0.002f;
+
+        float wobble =
+            (1.0f - fineLock) *
+            24.0f *
+            std::sin(2.0f * pi * 5.0f * time);
+
+        phase += 2.0f * pi * (toneHz + wobble) / sampleRate;
+
+        if (phase >= 2.0f * pi) {
+            phase -= 2.0f * pi;
+            phase -= 2.0f * pi;
+        }
+
+        float tone = std::sin(phase) + 0.25f * content * std::sin(phase * 3.0f);
+
+        float toneOutput = tone * smoothedGate * smoothedToneLevel;
+
+        // -------------------------------------------------
+        // Final audio mix
+        // -------------------------------------------------
+
+        // Fade between muted and unmuted to avoid audio clicks.
+        smoothedMuteLevel += (targetMuteLevel - smoothedMuteLevel) * 0.004f;
+
+        float sample = filteredVoice + toneOutput + noise * smoothedNoise;
+
+        sample = std::clamp(
+            sample * smoothedMuteLevel,
+            -0.75f,
+            0.75f
+        );
+
+        // Stereo output.
+        output[i * 2] = sample;
+        output[i * 2 + 1] = sample;
+
+        ++sampleCounter;
+    }
+}
