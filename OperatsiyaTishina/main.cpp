@@ -137,7 +137,7 @@ int main() {
                 capturedWaveform.fill(0.0f);
                 waveformReady = false;
             }
-            };
+        };
 
         // Start or stop playback. Shared by P key and physical PLAY button.
         auto togglePlayback = [&]() {
@@ -149,7 +149,23 @@ int main() {
             radioAudio.toggleCapturePlayback();
 
             std::cout << "Playback toggled.\n";
-            };
+        };
+
+        // Mute
+        auto toggleRadioMute = [&]() {
+            radioAudio.toggleMute();
+
+            bool nowMuted = radioAudio.isMuted();
+
+            std::cout << (nowMuted ? "Radio muted.\n" : "Radio unmuted.\n");
+
+            glfwSetWindowTitle(
+                window,
+                nowMuted
+                ? "Operatsiya Tishina [MUTED]"
+                : "Operatsiya Tishina"
+            );
+        };
 
         while (!glfwWindowShouldClose(window)) {
             double currentTime = glfwGetTime();
@@ -187,22 +203,11 @@ int main() {
 
             bool bandwidthDownPressed = glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
 
-            //Mute
+            // Mute
             bool mutePressed = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
 
             if (mutePressed && !previousMutePressed) {
-                radioAudio.toggleMute();
-
-                bool nowMuted = radioAudio.isMuted();
-
-                std::cout << (nowMuted ? "Radio muted.\n" : "Radio unmuted.\n");
-
-                glfwSetWindowTitle(
-                    window,
-                    nowMuted
-                    ? "Operatsiya Tishina [MUTED]"
-                    : "Operatsiya Tishina"
-                );
+				toggleRadioMute();
             }
 
             previousMutePressed = mutePressed;
@@ -320,6 +325,11 @@ int main() {
                                 name.rfind("Switch ", 0) == 0 &&
                                 name.find("cap.009") != std::string::npos;
 
+                            // MUTE: Switch cap.003.
+                            bool isMuteButton =
+                                name.rfind("Switch ", 0) == 0 &&
+                                name.find("cap.003") != std::string::npos;
+
 
                             bool canClickRecorder =
                                 camera.isFocusedOn(FocusTarget::Radio) ||
@@ -335,6 +345,11 @@ int main() {
                                     togglePlayback();
 
                                     std::cout << "Physical PLAY button pressed.\n";
+                                }
+                                else if (isMuteButton) {
+                                    toggleRadioMute();
+
+                                    std::cout << "Physical MUTE button pressed.\n";
                                 }
                             }
 
@@ -430,10 +445,11 @@ int main() {
                                 isFineTuneKnob ||
                                 isBandwidthKnob ||
                                 isPlayButton ||
-                                isRecordButton;
+                                isRecordButton ||
+                                isMuteButton;
 
                             // Keep the current monitor view when operating its bandwidth knob.
-                            bool keepMonitorFocus = (isBandwidthKnob || isPlayButton || isRecordButton) && camera.isFocusedOn(FocusTarget::Monitor);
+                            bool keepMonitorFocus = (isBandwidthKnob || isPlayButton || isRecordButton || isMuteButton) && camera.isFocusedOn(FocusTarget::Monitor);
 
                             if ((isMap || isMonitor || isRadio) && !keepMonitorFocus) {
                                 FocusTarget target = FocusTarget::Radio;
