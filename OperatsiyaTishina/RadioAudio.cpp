@@ -11,6 +11,15 @@ namespace {
 }
 
 RadioAudio::RadioAudio() {
+
+    // Allocate enough space for 18 seconds of audio.
+    capturedSamples.resize(
+        static_cast<std::size_t>(captureSampleRate) *
+        captureDurationSeconds,
+        0.0f
+    );
+
+
     // Load WAV.
     loadVoice("../Assets/Audio/Interception_01.wav");
 
@@ -141,6 +150,103 @@ bool RadioAudio::isMuted() const {
 }
 
 
+bool RadioAudio::beginCapture() {
+    if (!deviceReady ||
+        capturing.load() ||
+        captureRequested.load()) {
+        return false;
+    }
+
+    captureComplete.store(false);
+    capturedFrames.store(0);
+    playedFrames.store(0);
+
+    captureRequested.store(true);
+    return true;
+}
+
+bool RadioAudio::captureFinished() const {
+    return captureComplete.load();
+}
+
+float RadioAudio::captureProgress() const {
+    if (capturedSamples.empty()) {
+        return 0.0f;
+    }
+
+    return std::clamp(
+        static_cast<float>(capturedFrames.load()) /
+        static_cast<float>(capturedSamples.size()),
+        0.0f,
+        1.0f
+    );
+}
+
+void RadioAudio::toggleCapturePlayback() {
+
+    if (capturing.load() || captureRequested.load()) {
+        return;
+    }
+
+    if (playingCapture.load()) {
+        stopPlaybackRequested.store(true);
+    }
+    else if (captureComplete.load()) {
+        playbackRequested.store(true);
+    }
+}
+
+bool RadioAudio::isPlayingCapture() const {
+    return playingCapture.load();
+}
+
+float RadioAudio::playbackProgress() const {
+    if (capturedSamples.empty()) {
+        return 0.0f;
+    }
+
+    return std::clamp(
+        static_cast<float>(playedFrames.load()) /
+        static_cast<float>(capturedSamples.size()),
+        0.0f,
+        1.0f
+    );
+}
+
+bool RadioAudio::getCapturedWaveform(std::array<float, 64>& waveform) const {
+    // Only read buffer after audio thread has finished writing recording.
+    if (!captureComplete.load()) {
+        return false;
+    }
+
+    const std::size_t sampleCount = capturedSamples.size();
+
+    for (std::size_t i = 0; i < waveform.size(); ++i) {
+        std::size_t begin =
+            i * sampleCount / waveform.size();
+
+        std::size_t end =
+            (i + 1) * sampleCount / waveform.size();
+
+        float peak = 0.0f;
+
+        // Sample the captured audio at intervals.
+        for (std::size_t j = begin; j < end; j += 8) {
+            peak = std::max(peak, std::abs(capturedSamples[j]));
+        }
+
+        // Scale the waveform to fit the CRT.
+        waveform[i] = std::clamp(
+            peak * 3.0f,
+            0.02f,
+            1.0f
+        );
+    }
+
+    return true;
+}
+
+
 void RadioAudio::dataCallback(ma_device* device, void* output, const void* input, ma_uint32 frameCount) {
     (void)input;
 
@@ -149,29 +255,52 @@ void RadioAudio::dataCallback(ma_device* device, void* output, const void* input
     audio->generateSamples(static_cast<float*>(output), frameCount);
 }
 
+
 void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
-    // Read latest receiver state.
+
+    // Process recording commands on audio thread.
+    if (captureRequested.exchange(false)) {
+        captureCursor = 0;
+        playbackCursor = 0;
+
+        capturedFrames.store(0);
+        playedFrames.store(0);
+
+        playingCapture.store(false);
+        capturing.store(true);
+    }
+
+    if (stopPlaybackRequested.exchange(false)) {
+        playingCapture.store(false);
+    }
+
+    if (playbackRequested.exchange(false) &&
+        captureComplete.load() &&
+        !capturing.load()) {
+
+        playbackCursor = 0;
+        playedFrames.store(0);
+
+        playingCapture.store(true);
+    }
+
+
+    bool recordingNow = capturing.load();
+    bool playingNow = playingCapture.load();
+
+
     int stationKHz = targetStationKHz.load();
 
-    float strength = std::clamp(
-        targetStrength.load(), 0.0f, 1.0f
-    );
 
-    float clarity = std::clamp(
-        targetClarity.load(), 0.0f, 1.0f
-    );
+    float strength = std::clamp(targetStrength.load(), 0.0f, 1.0f);
 
-    float fineLock = std::clamp(
-        targetFineLock.load(), 0.0f, 1.0f
-    );
+    float clarity = std::clamp(targetClarity.load(), 0.0f, 1.0f);
 
-    float content = std::clamp(
-        targetContent.load(), 0.0f, 1.0f
-    );
+    float fineLock = std::clamp(targetFineLock.load(), 0.0f, 1.0f);
 
-    float gain = std::clamp(
-        targetGain.load(), 0.0f, 2.0f
-    );
+    float content = std::clamp(targetContent.load(), 0.0f, 1.0f);
+
+    float gain = std::clamp(targetGain.load(), 0.0f, 2.0f);
 
     float targetMuteLevel = muted.load() ? 0.0f : 1.0f;
 
@@ -181,10 +310,7 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
 
     bool isToneStation = stationKHz != 0 && !isVoiceStation;
 
-    float receptionLevel =
-        strength *
-        (0.15f + 0.85f * fineLock) *
-        gain;
+    float receptionLevel = strength * (0.15f + 0.85f * fineLock) * gain;
 
 
     // Convert signal clarity into an interference amount.
@@ -295,16 +421,64 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
 
         float sample = filteredVoice + toneOutput + noise * smoothedNoise;
 
-        sample = std::clamp(
-            sample * smoothedMuteLevel,
-            -0.75f,
-            0.75f
-        );
+        sample = std::clamp(sample, -0.75f, 0.75f);
 
-        // Stereo output.
+
+        // Record the received audio
+        if (recordingNow &&
+            captureCursor < capturedSamples.size()) {
+
+            capturedSamples[captureCursor] = sample;
+            ++captureCursor;
+
+            // Stop once the recording buffer is full.
+            if (captureCursor >= capturedSamples.size()) {
+                recordingNow = false;
+
+                capturedFrames.store(captureCursor);
+                capturing.store(false);
+                captureComplete.store(true);
+            }
+        }
+
+        
+        // Play a previously captured recording
+        if (playingNow &&
+            playbackCursor < capturedSamples.size()) {
+
+            // Playback replaces live radio audio.
+            sample = capturedSamples[playbackCursor];
+            ++playbackCursor;
+
+            if (playbackCursor >= capturedSamples.size()) {
+                playingNow = false;
+
+                playedFrames.store(playbackCursor);
+                playingCapture.store(false);
+            }
+        }
+
+        // Apply speaker mute
+
+        // Mute the speaker only, not the recording.
+        sample = std::clamp(sample * smoothedMuteLevel, -0.75f, 0.75f);
+
+        // Write output to both stereo channels.
         output[i * 2] = sample;
         output[i * 2 + 1] = sample;
 
         ++sampleCounter;
+
     }
+
+    // Publish progress once per audio callback.
+    if (recordingNow) {
+        capturedFrames.store(captureCursor);
+    }
+
+    if (playingNow) {
+        playedFrames.store(playbackCursor);
+    }
+
+
 }

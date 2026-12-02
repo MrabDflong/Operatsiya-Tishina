@@ -28,7 +28,8 @@ public:
 
     void draw(
         const Shader& shader,
-        const Shader* crtShader = nullptr
+        const Shader* crtShader = nullptr,
+        const Shader* playbackShader = nullptr
     ) const;
 
     // Set visual rotation of radio tuning knob.

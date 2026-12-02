@@ -51,6 +51,9 @@
     <ClCompile Include="MiniaudioImplementation.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="InterceptionSystem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\.gitignore" />
@@ -76,6 +79,12 @@
     <None Include="Shaders\crt.vert">
       <Filter>Shaders</Filter>
     </None>
+    <None Include="Shaders\playback.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\playback.vert">
+      <Filter>Shaders</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Shader.h">
@@ -97,6 +106,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="RadioAudio.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="InterceptionSystem.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

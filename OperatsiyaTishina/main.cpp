@@ -10,7 +10,9 @@
 #include "Radio.h"
 #include "Signal.h"
 #include "RadioAudio.h"
+#include "InterceptionSystem.h"
 
+#include <array>
 #include <iostream>
 #include <iomanip>
 
@@ -57,6 +59,8 @@ int main() {
         // Specialised fragment shader for signal CRT.
         Shader crtShader("Shaders/scene.vert", "Shaders/crt.frag");
 
+        Shader playbackShader("Shaders/playback.vert", "Shaders/playback.frag");
+
         Model room("../Assets/Models/ListeningRoom_UVFixed.glb");
 
         std::cout << "Room loaded successfully.\n";
@@ -68,6 +72,12 @@ int main() {
         SignalEnvironment signalEnvironment;
         
         RadioAudio radioAudio;
+        InterceptionSystem interception;
+
+        // Recorded waveform for playback CRT.
+        std::array<float, 64> capturedWaveform{};
+
+        bool waveformReady = false;
 
         // Track key presses to avoid repeated tuning every frame.
         bool previousTuneLeftPressed = false;
@@ -78,6 +88,9 @@ int main() {
         bool previousBandwidthDownPressed = false;
 
         bool previousMutePressed = false;
+
+        bool previousRecordPressed = false;
+        bool previousPlaybackPressed = false;
 
         // Track mouse dragging on the radio's tuning knob.
         bool draggingTuningKnob = false;
@@ -117,6 +130,26 @@ int main() {
 
 
         double previousTime = glfwGetTime();
+
+        // Start a new recording. Shared by R key and physical RECORD button.
+        auto startRecording = [&]() {
+            if (interception.begin(radioAudio)) {
+                capturedWaveform.fill(0.0f);
+                waveformReady = false;
+            }
+            };
+
+        // Start or stop playback. Shared by P key and physical PLAY button.
+        auto togglePlayback = [&]() {
+            if (!radioAudio.captureFinished()) {
+                std::cout << "No completed recording available.\n";
+                return;
+            }
+
+            radioAudio.toggleCapturePlayback();
+
+            std::cout << "Playback toggled.\n";
+            };
 
         while (!glfwWindowShouldClose(window)) {
             double currentTime = glfwGetTime();
@@ -174,9 +207,38 @@ int main() {
 
             previousMutePressed = mutePressed;
 
+
+            // --------------------------------------------------
+            // Recording and playback keyboard controls
+            // --------------------------------------------------
+
+            bool canOperateRecorder =
+                camera.isFocusedOn(FocusTarget::Radio) ||
+                camera.isFocusedOn(FocusTarget::Monitor);
+
+            // R = Start new recording.
+            bool recordPressed = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+
+            if (recordPressed && !previousRecordPressed && canOperateRecorder) {
+
+                startRecording();
+            }
+
+            previousRecordPressed = recordPressed;
+
+            // P = Start / stop playback.
+            bool playbackPressed = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+
+            if (playbackPressed && !previousPlaybackPressed && canOperateRecorder) {
+
+                togglePlayback();
+            }
+
+            previousPlaybackPressed = playbackPressed;
+
+
             // Allow bandwidth adjustment from both radio and monitor views.
-            if (camera.isFocusedOn(FocusTarget::Radio) ||
-                camera.isFocusedOn(FocusTarget::Monitor)) {
+            if (camera.isFocusedOn(FocusTarget::Radio) || camera.isFocusedOn(FocusTarget::Monitor)) {
 
                 int previousBandwidth = radio.getBandwidthKHz();
 
@@ -246,6 +308,35 @@ int main() {
                             const std::string& name = selected->name;
 
                             std::cout << "Clicked: " << name << '\n';
+
+
+                            // PLAY: Switch cap.008.
+                            bool isPlayButton =
+                                name.rfind("Switch ", 0) == 0 &&
+                                name.find("cap.008") != std::string::npos;
+
+                            // RECORD: Switch cap.009.
+                            bool isRecordButton =
+                                name.rfind("Switch ", 0) == 0 &&
+                                name.find("cap.009") != std::string::npos;
+
+
+                            bool canClickRecorder =
+                                camera.isFocusedOn(FocusTarget::Radio) ||
+                                camera.isFocusedOn(FocusTarget::Monitor);
+
+                            if (canClickRecorder) {
+                                if (isRecordButton) {
+                                    startRecording();
+
+                                    std::cout << "Physical RECORD button pressed.\n";
+                                }
+                                else if (isPlayButton) {
+                                    togglePlayback();
+
+                                    std::cout << "Physical PLAY button pressed.\n";
+                                }
+                            }
 
                             // Gain control: right-hand knob above the main tuning dial.
                             bool isGainKnob =
@@ -337,10 +428,12 @@ int main() {
                                 isTuningKnob ||
                                 isGainKnob ||
                                 isFineTuneKnob ||
-                                isBandwidthKnob;
+                                isBandwidthKnob ||
+                                isPlayButton ||
+                                isRecordButton;
 
                             // Keep the current monitor view when operating its bandwidth knob.
-                            bool keepMonitorFocus = isBandwidthKnob && camera.isFocusedOn(FocusTarget::Monitor);
+                            bool keepMonitorFocus = (isBandwidthKnob || isPlayButton || isRecordButton) && camera.isFocusedOn(FocusTarget::Monitor);
 
                             if ((isMap || isMonitor || isRadio) && !keepMonitorFocus) {
                                 FocusTarget target = FocusTarget::Radio;
@@ -647,6 +740,19 @@ int main() {
                     radio.getGainPercent()
                 );
 
+                // Check whether recording meets mission requirements.
+                interception.update(
+                    deltaTime,
+                    reading,
+                    radioAudio
+                );
+
+                // Once recording finishes, obtain waveform.
+                if (!waveformReady && radioAudio.captureFinished() && interception.getState() != InterceptionState::Recording) {
+
+                    waveformReady = radioAudio.getCapturedWaveform(capturedWaveform);
+                }
+
                 // Only indicate success when a real transmission is detected and receiver is precisely aligned.
                 bool perfectlyTuned = reading.strength > 0.1f && reading.fineLock >= 0.999f;
 
@@ -654,8 +760,14 @@ int main() {
                 shader.use();
                 shader.setMat4("uViewProjection", &viewProjection.a1);
 
-                // Tell the scene shader whether the pilot should be green.
+                // Lower-left CRT: frequency-lock indicator.
                 shader.setInt("uPilotGreen", perfectlyTuned ? 1 : 0);
+
+                // Upper-right CRT: recording-status indicator.
+                shader.setInt("uRecordState", static_cast<int>(interception.getState()));
+
+                // Time used to flash recording light.
+                shader.setInt("uRecordTimeMilli", static_cast<int>(glfwGetTime() * 1000.0));
 
                 // Set up animated CRT shader.
                 crtShader.use();
@@ -693,10 +805,84 @@ int main() {
                     static_cast<int>(glfwGetTime() * 1000.0)
                 );
 
-                // Draw room, applying CRT shader to signal screen.
-                room.draw(shader, &crtShader);
+
+                // --------------------------------------------------
+                // Configure recording/playback CRT
+                // --------------------------------------------------
+
+                playbackShader.use();
+
+                playbackShader.setMat4(
+                    "uViewProjection",
+                    &viewProjection.a1
+                );
+
+                // Send recording state: idle, recording, recovered or failed.
+                playbackShader.setInt(
+                    "uRecordState",
+                    static_cast<int>(interception.getState())
+                );
+
+                // Recording progress, from 0 to 1000.
+                playbackShader.setInt(
+                    "uRecordProgressMilli",
+                    static_cast<int>(
+                        interception.getProgress(radioAudio) * 1000.0f
+                        )
+                );
+
+                // Playback progress, from 0 to 1000.
+                playbackShader.setInt(
+                    "uPlaybackProgressMilli",
+                    static_cast<int>(
+                        radioAudio.playbackProgress() * 1000.0f
+                        )
+                );
+
+                playbackShader.setInt(
+                    "uPlaying",
+                    radioAudio.isPlayingCapture() ? 1 : 0
+                );
+
+                playbackShader.setInt(
+                    "uTimeMilli",
+                    static_cast<int>(glfwGetTime() * 1000.0)
+                );
+
+                // --------------------------------------------------
+                // Upload 64 waveform samples to the playback shader
+                // --------------------------------------------------
+
+                // The playback shader is currently active.
+                GLint activeProgram = 0;
+
+                glGetIntegerv(GL_CURRENT_PROGRAM, &activeProgram);
+
+                GLint waveformLocation = glGetUniformLocation(
+                    static_cast<GLuint>(activeProgram),
+                    "uWaveform[0]"
+                );
+
+                if (waveformLocation >= 0) {
+                    glUniform1fv(
+                        waveformLocation,
+                        static_cast<GLsizei>(capturedWaveform.size()),
+                        capturedWaveform.data()
+                    );
+                }
+
+                // --------------------------------------------------
+                // Render room with three shader choices
+                // --------------------------------------------------
+
+                room.draw(
+                    shader,
+                    &crtShader,
+                    &playbackShader
+                );
 
                 glfwSwapBuffers(window);
+
             }
 
             glfwPollEvents();

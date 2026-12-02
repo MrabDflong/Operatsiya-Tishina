@@ -134,6 +134,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Camera.cpp" />
+    <ClCompile Include="InterceptionSystem.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MiniaudioImplementation.cpp">
       <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/analyze- %(AdditionalOptions)</AdditionalOptions>
@@ -154,11 +155,14 @@
     <None Include="Shaders\basic.vert" />
     <None Include="Shaders\crt.frag" />
     <None Include="Shaders\crt.vert" />
+    <None Include="Shaders\playback.frag" />
+    <None Include="Shaders\playback.vert" />
     <None Include="Shaders\scene.frag" />
     <None Include="Shaders\scene.vert" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Camera.h" />
+    <ClInclude Include="InterceptionSystem.h" />
     <ClInclude Include="Model.h" />
     <ClInclude Include="Radio.h" />
     <ClInclude Include="RadioAudio.h" />

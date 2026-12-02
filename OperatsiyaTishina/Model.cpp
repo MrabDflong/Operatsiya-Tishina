@@ -397,12 +397,28 @@ void Model::uploadMesh(
     meshes.push_back(gpuMesh);
 }
 
-void Model::draw(const Shader& shader, const Shader* crtShader) const {
+void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* playbackShader) const {
     glActiveTexture(GL_TEXTURE0);
 
     for (const Mesh& mesh : meshes) {
 
         bool isSignalScreen = mesh.name == "Monitor_Signal";
+
+        bool isPlaybackScreen = mesh.name == "Monitor_Playback";
+
+        // Use ordinary room shader unless this is a CRT.
+        const Shader* selectedShader = &shader;
+
+        if (isSignalScreen && crtShader != nullptr) {
+            selectedShader = crtShader;
+        }
+        else if (isPlaybackScreen && playbackShader != nullptr) {
+            selectedShader = playbackShader;
+        }
+
+        const Shader& activeShader = *selectedShader;
+
+        activeShader.use();
 
         // Identify the CRT's red status lamp and exclude numbered variants such as .001 and .002.
         bool isPilotLight =
@@ -410,16 +426,19 @@ void Model::draw(const Shader& shader, const Shader* crtShader) const {
             mesh.name.find("red pilot") != std::string::npos &&
             mesh.name.find("red pilot.") == std::string::npos;
 
-        const Shader& activeShader = (crtShader != nullptr && isSignalScreen) ? *crtShader : shader;
+        // Only Recording CRT pilot light.
+        bool isPlaybackPilot =
+            mesh.name.rfind("CRT", 0) == 0 &&
+            mesh.name.find("red pilot.002") != std::string::npos;
 
-        activeShader.use();
 
         // Set the pilot-light flag for the ordinary scene shader.
-        if (!isSignalScreen) {
-            activeShader.setInt(
-                "uPilotLight",
-                isPilotLight ? 1 : 0
-            );
+        if (!isSignalScreen && !isPlaybackScreen) {
+            // Frequency light
+            activeShader.setInt("uPilotLight", isPilotLight ? 1 : 0);
+
+            // Recording light
+            activeShader.setInt("uPlaybackPilot", isPlaybackPilot ? 1 : 0);
         }
 
         activeShader.setInt("uBaseTexture", 0);

@@ -11,9 +11,44 @@ uniform int uHasTexture;
 uniform int uPilotLight;
 uniform int uPilotGreen;
 
+// Recording CRT's physical pilot light.
+uniform int uPlaybackPilot;
+uniform int uRecordState;
+uniform int uRecordTimeMilli;
+
 out vec4 FragColor;
 
 void main() {
+
+    if (uPlaybackPilot == 1) {
+        // Default: solid red when idle.
+        vec3 pilotColour = vec3(1.0, 0.025, 0.015);
+
+        if (uRecordState == 1) {
+            // Recording: alternate red and black every 0.4 seconds.
+            float seconds = float(uRecordTimeMilli) / 1000.0;
+            float flashPhase = mod(seconds, 0.8);
+
+            if (flashPhase < 0.4) {
+                pilotColour = vec3(1.0, 0.025, 0.015);
+            }
+            else {
+                pilotColour = vec3(0.0);
+            }
+        }
+        else if (uRecordState == 2) {
+            // Successful recording: green.
+            pilotColour = vec3(0.04, 1.0, 0.12);
+        }
+        else if (uRecordState == 3) {
+            // Poor-quality recording: amber.
+            pilotColour = vec3(1.0, 0.35, 0.015);
+        }
+
+        FragColor = vec4(pilotColour, 1.0);
+        return;
+    }
+
 
     // Radio pilot light has its own status colour.
     if (uPilotLight == 1) {
