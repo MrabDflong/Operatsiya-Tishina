@@ -11,10 +11,16 @@
 #include "Signal.h"
 #include "RadioAudio.h"
 #include "InterceptionSystem.h"
+#include "DirectionFinder.h"
+#include "PlottingTool.h"
+#include "MapDrawing.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <iomanip>
+#include <stdexcept>
 
 
 
@@ -61,18 +67,162 @@ int main() {
 
         Shader playbackShader("Shaders/playback.vert", "Shaders/playback.frag");
 
-        Model room("../Assets/Models/ListeningRoom_UVFixed.glb");
+        Shader bearingsShader("Shaders/playback.vert", "Shaders/bearings.frag");
+
+        Shader pencilShader("Shaders/pencil.vert", "Shaders/pencil.frag");
+
+        Model room("../Assets/Models/ListeningRoom_Instruments_Gone.glb");
+
+        Model ruler("../Assets/Models/Plotting_Ruler.glb");
+
+        Model protractor("../Assets/Models/Plotting_Protractor.glb");
+
+        Model pencil("../Assets/Models/Draughting_Pencil.glb");
+
+        std::cout << "Pencil drawable meshes: " << pencil.meshCount() << '\n';
+
+        std::cout << "Ruler drawable meshes: " << ruler.meshCount() << '\n';
+
+        std::cout << "Protractor drawable meshes: " << protractor.meshCount() << '\n';
+
 
         std::cout << "Room loaded successfully.\n";
         std::cout << "Drawable meshes: " << room.meshCount() << '\n';
 
+
+        // --------------------------------------------------
+        // Plotting map and instrument setup
+        // --------------------------------------------------
+
+        const auto mapAnchor = room.objectCentre("Plotting_Map");
+
+        if (!mapAnchor) {
+            throw std::runtime_error("Plotting_Map mesh was not found.");
+        }
+
+        const aiVector3D mapCentre = *mapAnchor;
+
+
+        const aiVector3D mapEast(
+            0.969650f,
+            0.0f,
+            0.244496f
+        );
+
+        const aiVector3D mapNorth(
+            0.212799f,
+            0.492424f,
+            -0.843941f
+        );
+
+        const aiVector3D mapNormal(
+            -0.120396f,
+            0.870356f,
+            0.477479f
+        );
+
+
+        const PlottingSurface mapSurface{
+            mapCentre,
+            mapEast,
+            mapNorth,
+            mapNormal,
+            1.15200f,
+            0.88560f
+        };
+
+        constexpr float instrumentScale = 0.7981f;
+
+
+        const ToolFootprint rulerFootprint{
+            -0.16008f,
+             0.16008f,
+            -0.01600f,
+             0.01600f
+        };
+
+
+        const ToolFootprint protractorFootprint{
+            -0.08500f,
+             0.08500f,
+            -0.08500f,
+             0.01250f
+        };
+
+
+        PlottingTool rulerTool(
+            ruler,
+            mapSurface,
+            rulerFootprint,
+            instrumentScale,
+            -0.31f,
+            0.08f
+        );
+
+        PlottingTool protractorTool(
+            protractor,
+            mapSurface,
+            protractorFootprint,
+            instrumentScale,
+            0.30f,
+            0.08f
+        );
+
+        // Pencil dimensions.
+        const ToolFootprint pencilFootprint{
+            -0.088f,
+             0.088f,
+            -0.00421f,
+             0.00421f
+        };
+
+        PlottingTool pencilTool(
+            pencil,
+            mapSurface,
+            pencilFootprint,
+            instrumentScale,
+            0.0f,
+            -0.32f
+        );
+
+
+        MapDrawing mapDrawing(mapSurface);
+
+
+        PlottingTool* selectedTool = nullptr;
+
+
+        bool previousHomePressed = false;
+        bool previousPageUpPressed = false;
+        bool previousPageDownPressed = false;
+
+        bool pencilMode = false;
+        bool pencilStrokeActive = false;
+
+        bool previousPPressed = false;
+        bool previousUndoPressed = false;
+        bool previousClearPressed = false;
+
+        constexpr float pi = 3.14159265359f;
+
+
+        auto mapDot = [](const aiVector3D& a, const aiVector3D& b) {
+            return a.x * b.x + a.y * b.y + a.z * b.z;
+        };
+
+
+        
+
         // Create camera controller.
         Camera camera;
+
         Radio radio;
         SignalEnvironment signalEnvironment;
         
         RadioAudio radioAudio;
         InterceptionSystem interception;
+
+        DirectionFinder directionFinder;
 
         // Recorded waveform for playback CRT.
         std::array<float, 64> capturedWaveform{};
@@ -91,6 +241,8 @@ int main() {
 
         bool previousRecordPressed = false;
         bool previousPlaybackPressed = false;
+
+        bool previousBearingPressed = false;
 
         // Track mouse dragging on the radio's tuning knob.
         bool draggingTuningKnob = false;
@@ -173,18 +325,153 @@ int main() {
 
             previousTime = currentTime;
 
+
             // Update camera movement, rotation and input.
             camera.update(window, deltaTime);
 
-            // Remember frequency before processing input.
+
+            // --------------------------------------------------
+            // Pencil drawing mode and editing controls
+            // --------------------------------------------------
+
+            bool pPressed = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+
+            bool controlPressed =
+                glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+                glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+
+            bool undoPressed = controlPressed && glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS;
+
+            bool clearPressed = controlPressed && glfwGetKey(window, GLFW_KEY_BACKSPACE) == GLFW_PRESS;
+
+            if (camera.isFocusedOn(FocusTarget::Map)) {
+                // P toggles moving pencil and drawing.
+                if (pPressed && !previousPPressed) {
+                    pencilMode = !pencilMode;
+
+                    if (pencilMode) {
+                        if (selectedTool != nullptr) {
+                            selectedTool->stopDrag();
+                        }
+
+                        selectedTool = &pencilTool;
+
+                        std::cout << "Pencil mode enabled. " << "Left-drag to draw; Ctrl+click to erase.\n";
+                    }
+                    else {
+                        if (pencilStrokeActive) {
+                            mapDrawing.endStroke();
+                            pencilStrokeActive = false;
+                        }
+
+                        std::cout << "Pencil mode disabled.\n";
+                    }
+                }
+
+                // Undo the most recent drawing operation.
+                if (undoPressed && !previousUndoPressed) {
+                    mapDrawing.undo();
+                    pencilStrokeActive = false;
+
+                    std::cout << "Last map edit undone.\n";
+                }
+
+                // Clear all pencil markings.
+                if (clearPressed && !previousClearPressed) {
+                    mapDrawing.clear();
+                    pencilStrokeActive = false;
+
+                    std::cout << "Map pencil markings cleared.\n";
+                }
+            }
+            else if (pencilMode) {
+                // Don't leave drawing mode enabled when exiting map focus.
+                mapDrawing.endStroke();
+                pencilStrokeActive = false;
+                pencilMode = false;
+            }
+
+            previousPPressed = pPressed;
+            previousUndoPressed = undoPressed;
+            previousClearPressed = clearPressed;
+
+
+            // --------------------------------------------------
+            // Rotate and reset the selected plotting instrument
+            // --------------------------------------------------
+
+            bool homePressed = glfwGetKey(window, GLFW_KEY_HOME) == GLFW_PRESS;
+            
+            bool pageUpPressed = glfwGetKey(window, GLFW_KEY_PAGE_UP) == GLFW_PRESS;
+
+            bool pageDownPressed = glfwGetKey(window, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS;
+
+            if (camera.isFocusedOn(FocusTarget::Map)) {
+                // Exact 90-degree rotation for ruler only.
+                if (selectedTool != nullptr) {
+                    if (pageUpPressed && !previousPageUpPressed) {
+                        selectedTool->rotateQuarterTurn(1);
+                    }
+
+                    if (pageDownPressed && !previousPageDownPressed) {
+                        selectedTool->rotateQuarterTurn(-1);
+                    }
+                }
+
+                if (selectedTool != nullptr) {
+                    bool fineRotation =
+                        glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                        glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+
+                    float rotationSpeed =
+                        (fineRotation ? 12.0f : 65.0f) *
+                        (std::min)(deltaTime, 0.05f) *
+                        pi / 180.0f;
+
+                    // Q = anticlockwise.
+                    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) {
+                        selectedTool->rotate(rotationSpeed);
+                    }
+
+                    // E = clockwise.
+                    if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) {
+                        selectedTool->rotate(-rotationSpeed);
+                    }
+                }
+
+                // Reset on new Home key press.
+                if (homePressed && !previousHomePressed) {
+                    bool controlPressed =
+                        glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+                        glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+
+                    if (controlPressed) {
+                        rulerTool.resetOrientation();
+                        protractorTool.resetOrientation();
+                        pencilTool.resetOrientation();
+
+                        std::cout << "All plotting tool orientations reset.\n";
+                    }
+                    else if (selectedTool != nullptr) {
+                        selectedTool->resetOrientation();
+
+                        std::cout << "Selected tool orientation reset.\n";
+                    }
+                }
+            }
+
+            previousHomePressed = homePressed;
+
+            previousPageUpPressed = pageUpPressed;
+            previousPageDownPressed = pageDownPressed;
+
             int frequencyBeforeInput = radio.getFrequencyKHz();
 
-            // Read tuning keys.
             bool tuneLeftPressed = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
 
             bool tuneRightPressed = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
 
-            // Only allow tuning when focused on the radio.
+            // Only allow tuning when focused on radio.
             if (camera.isFocusedOn(FocusTarget::Radio)) {
                 if (tuneLeftPressed && !previousTuneLeftPressed) {
                     radio.tune(-1);
@@ -282,7 +569,57 @@ int main() {
             glfwGetFramebufferSize(window, &width, &height);
 
             if (width > 0 && height > 0) {
-                // Detect a new left mouse click.
+                // --------------------------------------------------
+                // Convert mouse position into point on map
+                // --------------------------------------------------
+
+                auto mapPointUnderMouse = [&](double mouseX, double mouseY, aiVector3D& point) -> bool {
+                        int windowWidth = 0;
+                        int windowHeight = 0;
+
+                        glfwGetWindowSize(
+                            window,
+                            &windowWidth,
+                            &windowHeight
+                        );
+
+                        if (windowWidth <= 0 || windowHeight <= 0) {
+                            return false;
+                        }
+
+
+                        CameraRay ray = camera.getMouseRay(
+                            room.centre(),
+                            room.radius(),
+                            width,
+                            height,
+                            windowWidth,
+                            windowHeight,
+                            mouseX,
+                            mouseY
+                        );
+
+                        
+                        float denominator = mapDot(ray.direction, mapNormal);
+
+                        if (std::abs(denominator) < 0.00001f) {
+                            return false;
+                        }
+
+                        
+                        float distance = mapDot(mapCentre - ray.origin, mapNormal) / denominator;
+
+                        if (distance <= 0.0f) {
+                            return false;
+                        }
+
+                        
+                        point = ray.origin + ray.direction * distance;
+
+                        return true;
+                };
+
+                // Detect new left mouse click.
                 bool mouseLeftPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
                 if (mouseLeftPressed && !previousMouseLeftPressed) {
@@ -307,13 +644,88 @@ int main() {
                             mouseY
                         );
 
+
                         auto selected = room.pick(ray.origin, ray.direction);
 
-                        if (selected) {
+                        // --------------------------------------------------
+                        // Select a plotting instrument
+                        // --------------------------------------------------
+
+                        PlottingTool* clickedTool = nullptr;
+                        aiVector3D clickedMapPoint;
+
+                        if (camera.isFocusedOn(FocusTarget::Map) &&
+                            mapPointUnderMouse(mouseX, mouseY, clickedMapPoint)) {
+
+                            if (selectedTool != nullptr &&
+                                selectedTool->contains(clickedMapPoint)) {
+
+                                clickedTool = selectedTool;
+                            }
+                            else if (protractorTool.contains(clickedMapPoint)) {
+                                clickedTool = &protractorTool;
+                            }
+                            else if (rulerTool.contains(clickedMapPoint)) {
+                                clickedTool = &rulerTool;
+                            }
+                            else if (pencilTool.contains(clickedMapPoint)) {
+                                clickedTool = &pencilTool;
+                            }
+                        }
+
+                        if (pencilMode && camera.isFocusedOn(FocusTarget::Map)) {
+                            aiVector3D drawPoint;
+
+                            if (mapPointUnderMouse(mouseX, mouseY, drawPoint)) {
+                                bool erasing =
+                                    glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+                                    glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+
+                                if (erasing) {
+                                    // Ctrl + click removes nearest stroke.
+                                    if (mapDrawing.eraseNearest(drawPoint)) {
+                                        std::cout << "Pencil stroke erased.\n";
+                                    }
+                                }
+                                else {
+                                    pencilStrokeActive = mapDrawing.beginStroke(drawPoint);
+                                }
+                            }
+                        }
+                        else if (clickedTool != nullptr) {
+                            // Stop any previous dragging operation.
+                            if (selectedTool != nullptr) {
+                                selectedTool->stopDrag();
+                            }
+
+                            selectedTool = clickedTool;
+                            selectedTool->beginDrag(clickedMapPoint);
+
+                            if (selectedTool == &rulerTool) {
+                                std::cout << "Ruler selected. Drag to move; Q/E to rotate.\n";
+                            }
+                            else if (selectedTool == &protractorTool) {
+                                std::cout
+                                    << "Protractor selected. Drag to move; Q/E to rotate.\n";
+                            }
+                            else {
+                                std::cout
+                                    << "Pencil selected. Press P to draw.\n";
+                            }
+                        }
+                        else if (selected) {
+                            if (camera.isFocusedOn(FocusTarget::Map)) {
+                                if (selectedTool != nullptr) {
+                                    selectedTool->stopDrag();
+                                }
+
+                                selectedTool = nullptr;
+                            }
+
+
                             const std::string& name = selected->name;
 
                             std::cout << "Clicked: " << name << '\n';
-
 
                             // PLAY: Switch cap.008.
                             bool isPlayButton =
@@ -506,7 +918,16 @@ int main() {
                                 }
                             }
 
-                        } else {
+                        }
+                        else {
+                            if (camera.isFocusedOn(FocusTarget::Map)) {
+                                if (selectedTool != nullptr) {
+                                    selectedTool->stopDrag();
+                                }
+
+                                selectedTool = nullptr;
+                            }
+
                             std::cout << "Clicked: nothing\n";
                         }
                     }
@@ -670,10 +1091,88 @@ int main() {
                 }
 
 
+
+                // --------------------------------------------------
+                // Drag ruler along the plotting map
+                // --------------------------------------------------
+
+                if (!mouseLeftPressed ||
+                    !camera.isFocusedOn(FocusTarget::Map)) {
+
+                    if (selectedTool != nullptr) {
+                        selectedTool->stopDrag();
+                    }
+                }
+                else if (selectedTool != nullptr && selectedTool->isDragging()) {
+
+                    double mouseX = 0.0;
+                    double mouseY = 0.0;
+
+                    glfwGetCursorPos(
+                        window,
+                        &mouseX,
+                        &mouseY
+                    );
+
+                    aiVector3D hitOnMap;
+
+                    if (mapPointUnderMouse(mouseX, mouseY, hitOnMap)) {
+                        selectedTool->dragTo(hitOnMap);
+                    }
+                }
+
+                // --------------------------------------------------
+                // Continue or finish the active pencil stroke
+                // --------------------------------------------------
+
+                if (!mouseLeftPressed ||
+                    !camera.isFocusedOn(FocusTarget::Map)) {
+
+                    if (pencilStrokeActive) {
+                        mapDrawing.endStroke();
+                        pencilStrokeActive = false;
+                    }
+                }
+                else if (pencilStrokeActive) {
+                    double mouseX = 0.0;
+                    double mouseY = 0.0;
+
+                    glfwGetCursorPos(window, &mouseX, &mouseY);
+
+                    aiVector3D hitOnMap;
+
+                    if (mapPointUnderMouse(mouseX, mouseY, hitOnMap)) {
+                        mapDrawing.addPoint(hitOnMap);
+                    }
+                }
+
+                // --------------------------------------------------
+                // Make the physical pencil follow the cursor
+                // --------------------------------------------------
+
+                if (pencilMode && camera.isFocusedOn(FocusTarget::Map)) {
+
+                    double mouseX = 0.0;
+                    double mouseY = 0.0;
+
+                    glfwGetCursorPos(window, &mouseX, &mouseY);
+
+                    aiVector3D hitOnMap;
+
+                    if (mapPointUnderMouse(mouseX, mouseY, hitOnMap)) {
+                        pencilTool.placeLocalPointAt(
+                            hitOnMap,
+                            -0.088f,
+                            0.0f
+                        );
+                    }
+                }
+
                 previousMouseLeftPressed = mouseLeftPressed;
 
                 // Sample signal whenever radio frequency changes.
                 if (radio.getFrequencyKHz() != frequencyBeforeInput) {
+
                     SignalReading reading = signalEnvironment.sample(
                         radio.getFrequencyKHz(),
                         radio.getBandwidthKHz()
@@ -763,6 +1262,44 @@ int main() {
                     radioAudio
                 );
 
+                directionFinder.update(
+                    reading,
+                    deltaTime,
+                    static_cast<float>(currentTime)
+                );
+
+                // --------------------------------------------------
+                // Capture a stable bearing
+                // --------------------------------------------------
+
+                bool bearingPressed = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
+
+                if (bearingPressed && !previousBearingPressed && camera.isFocusedOn(FocusTarget::Monitor)) {
+
+                    if (directionFinder.captureBearing()) {
+                        const auto& capture = directionFinder.getLastCapture();
+
+                        if (capture) {
+                            std::cout
+                                << "Bearing captured: "
+                                << std::fixed << std::setprecision(1)
+                                << capture->bearingDegrees
+                                << " degrees clockwise from north.\n"
+                                << "Transmission: "
+                                << capture->transmissionFrequencyKHz
+                                << " kHz\n"
+                                << "Estimated uncertainty: +/- "
+                                << capture->uncertaintyDegrees
+                                << " degrees\n";
+                        }
+                    }
+                    else {
+                        std::cout << "Bearing not stable. Improve reception first.\n";
+                    }
+                }
+
+                previousBearingPressed = bearingPressed;
+
                 // Once recording finishes, obtain waveform.
                 if (!waveformReady && radioAudio.captureFinished() && interception.getState() != InterceptionState::Recording) {
 
@@ -784,6 +1321,9 @@ int main() {
 
                 // Time used to flash recording light.
                 shader.setInt("uRecordTimeMilli", static_cast<int>(glfwGetTime() * 1000.0));
+
+                // Lower-right pilot: green when the bearing is stable.
+                shader.setInt("uBearingStable", directionFinder.getReading().stable ? 1 : 0);
 
                 // Set up animated CRT shader.
                 crtShader.use();
@@ -887,15 +1427,56 @@ int main() {
                     );
                 }
 
-                // --------------------------------------------------
-                // Render room with three shader choices
-                // --------------------------------------------------
+
+                // Configure lower-right bearings CRT
+
+
+                bearingsShader.use();
+
+                bearingsShader.setMat4("uViewProjection", &viewProjection.a1);
+
+                bearingsShader.setInt("uTimeMilli", static_cast<int>(glfwGetTime() * 1000.0));
+
+                bearingsShader.setInt("uSignalMilli", static_cast<int>(reading.strength * 1000.0f));
+
+                const BearingReading& bearing = directionFinder.getReading();
+
+                bearingsShader.setInt("uBearingVisible", bearing.hasSignal ? 1 : 0);
+
+                
+                bearingsShader.setInt("uBearingMilli", static_cast<int>(bearing.bearingDegrees * 1000.0f));
+
+                bearingsShader.setInt("uBearingConfidenceMilli", static_cast<int>(bearing.confidence * 1000.0f));
+
+
+                // ---------------------------------------------
+                // Draw room with all three CRT shaders
+                // ---------------------------------------------
 
                 room.draw(
                     shader,
                     &crtShader,
-                    &playbackShader
+                    &playbackShader,
+                    &bearingsShader
                 );
+
+                // Render the player's graphite marks on the paper.
+                pencilShader.use();
+
+                pencilShader.setMat4(
+                    "uViewProjection",
+                    &viewProjection.a1
+                );
+
+                mapDrawing.draw(pencilShader);
+
+                // Render the three independently movable instruments.
+                shader.use();
+                shader.setMat4("uViewProjection", &viewProjection.a1);
+
+                rulerTool.draw(shader);
+                protractorTool.draw(shader);
+                pencilTool.draw(shader);
 
                 glfwSwapBuffers(window);
 

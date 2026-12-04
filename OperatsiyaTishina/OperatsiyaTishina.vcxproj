@@ -134,13 +134,16 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Camera.cpp" />
+    <ClCompile Include="DirectionFinder.cpp" />
     <ClCompile Include="InterceptionSystem.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="MapDrawing.cpp" />
     <ClCompile Include="MiniaudioImplementation.cpp">
       <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/analyze- %(AdditionalOptions)</AdditionalOptions>
       <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/analyze- %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <ClCompile Include="Model.cpp" />
+    <ClCompile Include="PlottingTool.cpp" />
     <ClCompile Include="Radio.cpp" />
     <ClCompile Include="RadioAudio.cpp" />
     <ClCompile Include="Shader.cpp" />
@@ -153,8 +156,11 @@
     <None Include="..\README.md" />
     <None Include="Shaders\basic.frag" />
     <None Include="Shaders\basic.vert" />
+    <None Include="Shaders\bearings.frag" />
     <None Include="Shaders\crt.frag" />
     <None Include="Shaders\crt.vert" />
+    <None Include="Shaders\pencil.frag" />
+    <None Include="Shaders\pencil.vert" />
     <None Include="Shaders\playback.frag" />
     <None Include="Shaders\playback.vert" />
     <None Include="Shaders\scene.frag" />
@@ -162,8 +168,11 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Camera.h" />
+    <ClInclude Include="DirectionFinder.h" />
     <ClInclude Include="InterceptionSystem.h" />
+    <ClInclude Include="MapDrawing.h" />
     <ClInclude Include="Model.h" />
+    <ClInclude Include="PlottingTool.h" />
     <ClInclude Include="Radio.h" />
     <ClInclude Include="RadioAudio.h" />
     <ClInclude Include="Shader.h" />

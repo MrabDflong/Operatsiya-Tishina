@@ -14,6 +14,22 @@ namespace {
     float dot(const aiVector3D& a, const aiVector3D& b) {
         return a.x * b.x + a.y * b.y + a.z * b.z;
     }
+
+    // Measured from corners of Plotting_Map.
+    const aiVector3D mapNormal(-0.120396f, 0.870356f, 0.477479f);
+    const aiVector3D mapNorth(0.212799f, 0.492424f, -0.843941f);
+    const aiVector3D mapEast(0.969650f, 0.0f, 0.244496f);
+
+    constexpr float mapWidth = 1.15200f;
+    constexpr float mapHeight = 0.88560f;
+    constexpr float mapFovDegrees = 45.0f;
+    constexpr float pi = 3.14159265359f;
+}
+
+void Camera::updateMapFocus() {
+    // Pan parallel to paper.
+    focusTarget = mapCentre + mapEast * mapPanX + mapNorth * mapPanY;
+    focusEye = focusTarget + mapNormal * mapDistance;
 }
 
 void Camera::update(GLFWwindow* window, float deltaTime) {
@@ -143,6 +159,38 @@ void Camera::update(GLFWwindow* window, float deltaTime) {
         }
     }
 
+
+    // In map view, middle-drag moves view parallel to paper.
+    if (!debugOrbit && isFocusedOn(FocusTarget::Map)) {
+        int windowWidth = 0;
+        int windowHeight = 0;
+        glfwGetWindowSize(window, &windowWidth, &windowHeight);
+
+        if (windowWidth > 0 && windowHeight > 0) {
+            float viewHeight = 2.0f * mapDistance * std::tan(mapFovDegrees * pi / 360.0f);
+
+            float viewWidth = viewHeight * static_cast<float>(windowWidth) / windowHeight;
+
+            if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) {
+                float deltaX = static_cast<float>(mouseX - previousMouseX);
+                float deltaY = static_cast<float>(mouseY - previousMouseY);
+
+                mapPanX -= deltaX * viewWidth / windowWidth;
+                mapPanY += deltaY * viewHeight / windowHeight;
+            }
+
+
+            float maxPanX = std::max(0.0f, (mapWidth - viewWidth) * 0.5f);
+            float maxPanY = std::max(0.0f, (mapHeight - viewHeight) * 0.5f);
+
+            mapPanX = std::clamp(mapPanX, -maxPanX, maxPanX);
+            mapPanY = std::clamp(mapPanY, -maxPanY, maxPanY);
+
+            updateMapFocus();
+        }
+    }
+
+
     previousMouseX = mouseX;
     previousMouseY = mouseY;
 }
@@ -151,6 +199,12 @@ void Camera::onScroll(double yOffset) {
     if (debugOrbit) {
         orbitZoom -= static_cast<float>(yOffset) * 0.1f;
         orbitZoom = std::clamp(orbitZoom, 0.3f, 3.0f);
+    }
+    else if (focusActive && activeFocus == FocusTarget::Map) {
+        // Wheel up = closer to paper and vice versa.
+        mapDistance *= std::pow(0.85f, static_cast<float>(yOffset));
+        mapDistance = std::clamp(mapDistance, 0.50f, 1.70f);
+        updateMapFocus();
     }
     else if (!focusActive && focusBlend == 0.0f) {
         // Seated zoom adjusts FOV, not position.
@@ -161,15 +215,14 @@ void Camera::onScroll(double yOffset) {
 
 
 
-bool Camera::focusOn(
-    const aiVector3D& targetPosition,
-    FocusTarget target
-) {
+bool Camera::focusOn(const aiVector3D& targetPosition, FocusTarget target) {
     if (debugOrbit || focusActive || focusBlend > 0.0f) {
         return false;
     }
 
     focusTarget = targetPosition;
+
+    focusUp = aiVector3D(0.0f, 1.0f, 0.0f);
 
     switch (target) {
     case FocusTarget::Radio:
@@ -189,11 +242,14 @@ bool Camera::focusOn(
         break;
 
     case FocusTarget::Map:
-        // Look down towards plotting surface.
-        focusEye = targetPosition + aiVector3D(
-            0.0f, 1.15f, 0.30f
-        );
-        focusFov = 50.0f;
+        // Face map.
+        mapCentre = targetPosition;
+        mapDistance = 1.20f;
+        mapPanX = 0.0f;
+        mapPanY = 0.0f;
+        focusUp = mapNorth;
+        focusFov = mapFovDegrees;
+        updateMapFocus();
         break;
     }
 
@@ -290,8 +346,15 @@ aiMatrix4x4 Camera::getViewProjection(
     aiVector3D forward = target - eye;
     forward.Normalize();
 
-    aiVector3D right =
-        forward ^ aiVector3D(0.0f, 1.0f, 0.0f);
+    // Only focused map rotates to align with north edge of paper.
+    aiVector3D referenceUp(0.0f, 1.0f, 0.0f);
+
+    if (!debugOrbit && focusBlend > 0.0f) {
+        referenceUp += (focusUp - referenceUp) * t;
+        referenceUp.Normalize();
+    }
+
+    aiVector3D right = forward ^ referenceUp;
     right.Normalize();
 
     aiVector3D up = right ^ forward;

@@ -16,9 +16,24 @@ uniform int uPlaybackPilot;
 uniform int uRecordState;
 uniform int uRecordTimeMilli;
 
+// Lower-right direction-finding pilot.
+uniform int uBearingsPilot;
+uniform int uBearingStable;
+
 out vec4 FragColor;
 
 void main() {
+
+    // Lower-right CRT: bearing stability pilot.
+    if (uBearingsPilot == 1) {
+        vec3 pilotColour =
+            (uBearingStable == 1)
+                ? vec3(0.04, 1.0, 0.12)
+                : vec3(1.0, 0.025, 0.015);
+
+        FragColor = vec4(pilotColour, 1.0);
+        return;
+    }
 
     if (uPlaybackPilot == 1) {
         // Default: solid red when idle.

@@ -1,0 +1,57 @@
+#pragma once
+
+#include "Signal.h"
+
+#include <optional>
+
+// Information currently shown by bearings CRT.
+struct BearingReading {
+    bool hasSignal = false;
+    bool stable = false;
+
+    int transmissionFrequencyKHz = 0;
+
+    float bearingDegrees = 0.0f;
+
+    // 0 = unreliable, 1 = excellent reception.
+    float confidence = 0.0f;
+
+    float uncertaintyDegrees = 45.0f;
+};
+
+// Bearing saved for map later.
+struct BearingCapture {
+    int transmissionFrequencyKHz = 0;
+
+    float bearingDegrees = 0.0f;
+    float uncertaintyDegrees = 0.0f;
+
+    // Coordinates.
+    float observerEast = 0.0f;
+    float observerNorth = 0.0f;
+};
+
+class DirectionFinder {
+public:
+    void update(
+        const SignalReading& signal,
+        float deltaTime,
+        float elapsedTime
+    );
+
+    const BearingReading& getReading() const;
+
+    // Save bearing when reception is stable.
+    bool captureBearing();
+
+    const std::optional<BearingCapture>& getLastCapture() const;
+
+private:
+    BearingReading currentReading;
+    std::optional<BearingCapture> lastCapture;
+
+    float stableReceptionSeconds = 0.0f;
+
+    static constexpr float requiredConfidence = 0.85f;
+    static constexpr float requiredStableSeconds = 1.5f;
+};

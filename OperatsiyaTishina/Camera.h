@@ -86,4 +86,16 @@ private:
     FocusTarget activeFocus = FocusTarget::Radio;
 
     float focusFov = 45.0f;
+
+    // Camera up-direction. Normally world-up, but plotting map has own direction.
+    aiVector3D focusUp = aiVector3D(0.0f, 1.0f, 0.0f);
+
+    // Map zoom and pan.
+    aiVector3D mapCentre;
+    float mapDistance = 1.20f;
+    float mapPanX = 0.0f;
+    float mapPanY = 0.0f;
+
+    // Recalculate map camera after zoom or pan.
+    void updateMapFocus();
 };

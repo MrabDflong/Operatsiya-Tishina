@@ -1,3 +1,4 @@
+
 #version 430 core
 
 in vec2 vUV;
@@ -14,13 +15,36 @@ uniform int uPlaybackProgressMilli;
 uniform int uPlaying;
 uniform int uTimeMilli;
 
-
 uniform float uWaveform[64];
 
-void main() {
-    vec2 uv = vUV;
+const float PI = 3.14159265359;
 
+// Same random function as crt.frag.
+float randomValue(vec2 position) {
+    return fract(sin(dot(position, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void main() {
     float time = float(uTimeMilli) / 1000.0;
+
+    // ---------------------------------------------
+    // CRT curvature: identical to crt.frag
+    // ---------------------------------------------
+
+    vec2 centred = vUV * 2.0 - 1.0;
+
+    vec2 uv = vUV + centred * 0.025 * dot(centred, centred);
+
+    // Keep the image within the curved screen.
+    if (uv.x < 0.0 || uv.x > 1.0 ||
+        uv.y < 0.0 || uv.y > 1.0) {
+        FragColor = vec4(0.002, 0.008, 0.004, 1.0);
+        return;
+    }
+
+    // ---------------------------------------------
+    // Recording and playback progress
+    // ---------------------------------------------
 
     float recordProgress = clamp(
         float(uRecordProgressMilli) / 1000.0,
@@ -37,30 +61,20 @@ void main() {
     float progress = uPlaying == 1 ? playbackProgress : recordProgress;
 
     // ---------------------------------------------
-    // CRT background and grid
+    // CRT grid: same as crt.frag
     // ---------------------------------------------
 
-    vec3 colour = vec3(0.004, 0.014, 0.008);
-
-    vec2 gridPos = fract(uv * vec2(16.0, 10.0));
-
-    vec2 gridDistance = min(gridPos, vec2(1.0) - gridPos);
-
     float gridX = 1.0 - smoothstep(
-        0.0,
-        0.025,
-        gridDistance.x
+        0.0, 0.025,
+        abs(sin(uv.x * PI * 10.0))
     );
 
     float gridY = 1.0 - smoothstep(
-        0.0,
-        0.025,
-        gridDistance.y
+        0.0, 0.025,
+        abs(sin(uv.y * PI * 8.0))
     );
 
     float grid = max(gridX, gridY);
-
-    colour += vec3(0.010, 0.055, 0.025) * grid;
 
     // ---------------------------------------------
     // Recorded waveform
@@ -78,24 +92,67 @@ void main() {
         amplitude = 0.015;
     }
     else if (uRecordState == 1) {
-        // Animated placeholder during recording.
-        amplitude = 0.07 + 0.06 * abs(sin(uv.x * 110.0 + time * 6.0));
+        amplitude =
+            0.07 +
+            0.06 * abs(sin(uv.x * 110.0 + time * 6.0));
     }
 
-    float distanceFromCentre = abs(uv.y - 0.52);
+    float distanceFromTrace = abs(uv.y - 0.52);
 
     float wave = 1.0 - smoothstep(
         amplitude * 0.30,
         amplitude * 0.30 + 0.009,
-        distanceFromCentre
+        distanceFromTrace
     );
 
     float waveformBrightness = uRecordState == 0 ? 0.15 : 0.85;
 
-    colour +=
-        vec3(0.06, 0.85, 0.23) *
-        wave *
-        waveformBrightness;
+    // ---------------------------------------------
+    // CRT static: identical to crt.frag
+    // ---------------------------------------------
+
+    float staticNoise = randomValue(
+        floor(uv * vec2(400.0, 220.0)) +
+        floor(time * 15.0)
+    ) - 0.5;
+
+    // ---------------------------------------------
+    // CRT scanlines: identical to crt.frag
+    // ---------------------------------------------
+
+    float scanlines = 0.90 + 0.10 * sin(uv.y * 950.0);
+
+    // ---------------------------------------------
+    // CRT vignette: identical to crt.frag
+    // ---------------------------------------------
+
+    vec2 edgePosition = uv * 2.0 - 1.0;
+
+    float vignette = clamp(
+        1.0 - dot(edgePosition, edgePosition) * 0.28,
+        0.40,
+        1.0
+    );
+
+    // ---------------------------------------------
+    // CRT brightness and phosphor
+    // ---------------------------------------------
+
+    float brightness =
+        0.012 +
+        grid * 0.045 +
+        wave * waveformBrightness +
+        staticNoise * 0.025;
+
+    // Identical phosphor colour to crt.frag.
+    vec3 phosphor = vec3(0.08, 0.95, 0.38);
+
+    vec3 colour =
+        vec3(0.002, 0.012, 0.006) +
+        phosphor *
+        max(brightness, 0.0) *
+        scanlines *
+        vignette;
 
     // ---------------------------------------------
     // Recording / playback progress bar
@@ -107,26 +164,34 @@ void main() {
         step(0.075, uv.y) *
         step(uv.y, 0.125);
 
-    // Background of the progress track.
-    colour += vec3(0.02, 0.11, 0.05) * insideBar;
+    // Dark green progress track.
+    colour +=
+        phosphor *
+        0.08 *
+        insideBar *
+        scanlines *
+        vignette;
 
     float filled =
         insideBar *
         step(uv.x, 0.08 + progress * 0.84);
 
-    vec3 progressColour =
-        uRecordState == 1
-            ? vec3(0.75, 0.12, 0.07)
-            : vec3(0.10, 0.75, 0.28);
+    // Red while recording, green otherwise.
+    vec3 progressColour = uRecordState == 1 ? vec3(0.75, 0.12, 0.07) : phosphor;
 
-    colour += progressColour * filled;
+    colour +=
+        progressColour *
+        0.75 *
+        filled *
+        scanlines *
+        vignette;
 
     // ---------------------------------------------
     // Moving playback cursor
     // ---------------------------------------------
 
-    // Moving playback cursor.
     if (uPlaying == 1) {
+        // Move across the full waveform width.
         float cursorX = mix(
             0.01,
             0.99,
@@ -144,16 +209,12 @@ void main() {
             step(uv.y, 0.85);
 
         colour +=
-            vec3(0.20, 0.90, 0.40) *
+            phosphor *
             cursor *
-            cursorArea;
+            cursorArea *
+            scanlines *
+            vignette;
     }
-
-
-    // Scanlines.
-    float scanlines = 0.94 + 0.06 * sin(uv.y * 900.0);
-
-    colour *= scanlines;
 
     FragColor = vec4(
         clamp(colour, 0.0, 1.0),

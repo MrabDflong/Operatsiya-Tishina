@@ -2,6 +2,7 @@
 
 #include <glad/glad.h>
 #include <assimp/scene.h>
+#include <assimp/matrix4x4.h>
 
 #include <optional>
 #include <string>
@@ -29,7 +30,8 @@ public:
     void draw(
         const Shader& shader,
         const Shader* crtShader = nullptr,
-        const Shader* playbackShader = nullptr
+        const Shader* playbackShader = nullptr,
+        const Shader* bearingsShader = nullptr
     ) const;
 
     // Set visual rotation of radio tuning knob.
@@ -42,6 +44,8 @@ public:
     void setFineTuneRotation(float degrees);
 
     void setBandwidthRotation(float degrees);
+
+    void setTransform(const aiMatrix4x4& transform);
 
     // Return nearest object intersected by a ray.
     std::optional<PickResult> pick(
@@ -77,6 +81,8 @@ private:
     };
 
     std::vector<Mesh> meshes;
+
+    aiMatrix4x4 modelTransform;
 
     // Tuning knob animation state.
     float tuningAngleRadians = 0.0f;

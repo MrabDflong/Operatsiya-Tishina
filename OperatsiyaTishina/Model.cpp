@@ -397,7 +397,13 @@ void Model::uploadMesh(
     meshes.push_back(gpuMesh);
 }
 
-void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* playbackShader) const {
+
+void Model::setTransform(const aiMatrix4x4& transform) {
+    modelTransform = transform;
+}
+
+
+void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* playbackShader, const Shader* bearingsShader) const {
     glActiveTexture(GL_TEXTURE0);
 
     for (const Mesh& mesh : meshes) {
@@ -406,7 +412,10 @@ void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* pl
 
         bool isPlaybackScreen = mesh.name == "Monitor_Playback";
 
-        // Use ordinary room shader unless this is a CRT.
+        // Lower-right bearings CRT.
+        bool isBearingsScreen = mesh.name == "Monitor_Bearings";
+
+        // Use the ordinary room shader by default.
         const Shader* selectedShader = &shader;
 
         if (isSignalScreen && crtShader != nullptr) {
@@ -414,6 +423,9 @@ void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* pl
         }
         else if (isPlaybackScreen && playbackShader != nullptr) {
             selectedShader = playbackShader;
+        }
+        else if (isBearingsScreen && bearingsShader != nullptr) {
+            selectedShader = bearingsShader;
         }
 
         const Shader& activeShader = *selectedShader;
@@ -431,14 +443,23 @@ void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* pl
             mesh.name.rfind("CRT", 0) == 0 &&
             mesh.name.find("red pilot.002") != std::string::npos;
 
+        // Bearings CRT pilot.
+        bool isBearingsPilot =
+            mesh.name.rfind("CRT", 0) == 0 &&
+            mesh.name.find("red pilot.001") != std::string::npos;
+
 
         // Set the pilot-light flag for the ordinary scene shader.
-        if (!isSignalScreen && !isPlaybackScreen) {
-            // Frequency light
+        if (!isSignalScreen && !isPlaybackScreen && !isBearingsScreen) {
+
+            // Frequency light.
             activeShader.setInt("uPilotLight", isPilotLight ? 1 : 0);
 
-            // Recording light
+            // Recording light.
             activeShader.setInt("uPlaybackPilot", isPlaybackPilot ? 1 : 0);
+
+            // Bearings light.
+            activeShader.setInt("uBearingsPilot", isBearingsPilot ? 1 : 0);
         }
 
         activeShader.setInt("uBaseTexture", 0);
@@ -515,9 +536,14 @@ void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* pl
             meshTransform.b4 = bandwidthPivot.y - s * bandwidthPivot.x - c * bandwidthPivot.y;
         }
 
-
         // Send this mesh's transformation to vertex shader.
-        activeShader.setMat4("uMeshTransform", &meshTransform.a1);
+        aiMatrix4x4 finalTransform = modelTransform * meshTransform;
+
+
+        activeShader.setMat4(
+            "uMeshTransform",
+            &finalTransform.a1
+        );
 
 
 
@@ -574,6 +600,14 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
     float closestDistance = std::numeric_limits<float>::max();
     std::optional<PickResult> selectedObject;
 
+    // Transform mouse ray back into imported model's coordinate system.
+    aiMatrix4x4 inverseTransform = modelTransform;
+    inverseTransform.Inverse();
+
+    aiVector3D modelOrigin = inverseTransform * origin;
+
+    aiVector3D modelDirection = inverseTransform * (origin + direction) - modelOrigin;
+
 
     for (const Mesh& mesh : meshes) {
         aiVector3D localOrigin = origin;
@@ -585,16 +619,14 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
             float c = std::cos(tuningAngleRadians);
             float s = std::sin(tuningAngleRadians);
 
-            float x = origin.x - tuningPivot.x;
-            float y = origin.y - tuningPivot.y;
+            float x = modelOrigin.x - tuningPivot.x;
+            float y = modelOrigin.y - tuningPivot.y;
 
             localOrigin.x = tuningPivot.x + c * x + s * y;
-
             localOrigin.y = tuningPivot.y - s * x + c * y;
 
-            localDirection.x = c * direction.x + s * direction.y;
-
-            localDirection.y = -s * direction.x + c * direction.y;
+            localDirection.x = c * modelDirection.x + s * modelDirection.y;
+            localDirection.y = -s * modelDirection.x + c * modelDirection.y;
         }
 
 
@@ -603,16 +635,14 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
             float c = std::cos(gainAngleRadians);
             float s = std::sin(gainAngleRadians);
 
-            float x = origin.x - gainPivot.x;
-            float y = origin.y - gainPivot.y;
+            float x = modelOrigin.x - gainPivot.x;
+            float y = modelOrigin.y - gainPivot.y;
 
             localOrigin.x = gainPivot.x + c * x + s * y;
-
             localOrigin.y = gainPivot.y - s * x + c * y;
 
-            localDirection.x = c * direction.x + s * direction.y;
-
-            localDirection.y = -s * direction.x + c * direction.y;
+            localDirection.x = c * modelDirection.x + s * modelDirection.y;
+            localDirection.y = -s * modelDirection.x + c * modelDirection.y;
         }
 
         // Transform picking ray into fine-tuning knob's original coordinate system.
@@ -620,16 +650,14 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
             float c = std::cos(fineTuneAngleRadians);
             float s = std::sin(fineTuneAngleRadians);
 
-            float x = origin.x - fineTunePivot.x;
-            float y = origin.y - fineTunePivot.y;
+            float x = modelOrigin.x - fineTunePivot.x;
+            float y = modelOrigin.y - fineTunePivot.y;
 
             localOrigin.x = fineTunePivot.x + c * x + s * y;
-
             localOrigin.y = fineTunePivot.y - s * x + c * y;
 
-            localDirection.x = c * direction.x + s * direction.y;
-
-            localDirection.y = -s * direction.x + c * direction.y;
+            localDirection.x = c * modelDirection.x + s * modelDirection.y;
+            localDirection.y = -s * modelDirection.x + c * modelDirection.y;
         }
 
 
@@ -637,16 +665,14 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
             float c = std::cos(bandwidthAngleRadians);
             float s = std::sin(bandwidthAngleRadians);
 
-            float x = origin.x - bandwidthPivot.x;
-            float y = origin.y - bandwidthPivot.y;
+            float x = modelOrigin.x - bandwidthPivot.x;
+            float y = modelOrigin.y - bandwidthPivot.y;
 
             localOrigin.x = bandwidthPivot.x + c * x + s * y;
-
             localOrigin.y = bandwidthPivot.y - s * x + c * y;
 
-            localDirection.x = c * direction.x + s * direction.y;
-
-            localDirection.y = -s * direction.x + c * direction.y;
+            localDirection.x = c * modelDirection.x + s * modelDirection.y;
+            localDirection.y = -s * modelDirection.x + c * modelDirection.y;
         }
 
 

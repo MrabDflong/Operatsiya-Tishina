@@ -54,6 +54,15 @@
     <ClCompile Include="InterceptionSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="DirectionFinder.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="PlottingTool.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MapDrawing.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\.gitignore" />
@@ -85,6 +94,15 @@
     <None Include="Shaders\playback.vert">
       <Filter>Shaders</Filter>
     </None>
+    <None Include="Shaders\bearings.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\pencil.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\pencil.vert">
+      <Filter>Shaders</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Shader.h">
@@ -109,6 +127,15 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="InterceptionSystem.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="DirectionFinder.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PlottingTool.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MapDrawing.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
