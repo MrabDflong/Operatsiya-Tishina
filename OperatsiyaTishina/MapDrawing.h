@@ -24,6 +24,9 @@ public:
 
     bool beginStroke(const aiVector3D& worldPoint);
     void addPoint(const aiVector3D& worldPoint);
+
+    void setStraightStrokeEnd(const aiVector3D& worldPoint);
+
     void endStroke();
 
     bool eraseNearest(

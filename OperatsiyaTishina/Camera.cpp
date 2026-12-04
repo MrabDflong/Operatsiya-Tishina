@@ -46,6 +46,8 @@ void Camera::update(GLFWwindow* window, float deltaTime) {
         // Reset focus when switching camera modes.
         focusActive = false;
         focusBlend = 0.0f;
+        switchingFocus = false;
+        returnToRadioPending = false;
     }
 
     previousF1 = f1Pressed;
@@ -54,9 +56,23 @@ void Camera::update(GLFWwindow* window, float deltaTime) {
     bool escapePressed = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
 
     if (escapePressed && !previousEscape) {
-        if (focusActive || focusBlend > 0.0f) {
-            // Return to seated camera.
+        if (focusActive && activeFocus != FocusTarget::Radio && radioHomeAvailable) {
+
+            if (focusBlend >= 1.0f) {
+                focusOn(radioHomeTarget, FocusTarget::Radio);
+            }
+            else {
+                returnToRadioPending = true;
+            }
+        }
+        else if (focusActive || focusBlend > 0.0f) {
             focusActive = false;
+            returnToRadioPending = false;
+
+            if (switchingFocus) {
+                switchingFocus = false;
+                focusBlend = 0.0f;
+            }
         }
         else {
             glfwSetWindowShouldClose(window, true);
@@ -76,6 +92,18 @@ void Camera::update(GLFWwindow* window, float deltaTime) {
     }
 
     focusBlend = std::clamp(focusBlend, 0.0f, 1.0f);
+
+    if (switchingFocus && focusBlend >= 1.0f) {
+        switchingFocus = false;
+    }
+
+    if (returnToRadioPending && focusActive && focusBlend >= 1.0f) {
+
+        returnToRadioPending = false;
+
+        focusOn(radioHomeTarget, FocusTarget::Radio);
+    }
+
 
     // Read mouse movement.
     double mouseX = 0.0;
@@ -213,12 +241,44 @@ void Camera::onScroll(double yOffset) {
     }
 }
 
+void Camera::setRadioHome(const aiVector3D& targetPosition) {
+    radioHomeTarget = targetPosition;
+    radioHomeAvailable = true;
+}
+
 
 
 bool Camera::focusOn(const aiVector3D& targetPosition, FocusTarget target) {
-    if (debugOrbit || focusActive || focusBlend > 0.0f) {
+    if (debugOrbit) {
         return false;
     }
+
+    if (focusActive && focusBlend >= 1.0f && activeFocus == target) {
+
+        aiVector3D difference = targetPosition - focusTarget;
+
+        if (dot(difference, difference) < 0.000001f) {
+            return false;
+        }
+    }
+
+    // Wait until existing transition finished.
+    if (focusBlend > 0.0f && focusBlend < 1.0f) {
+        return false;
+    }
+
+    if (focusActive && focusBlend >= 1.0f) {
+        previousFocusEye = focusEye;
+        previousFocusTarget = focusTarget;
+        previousFocusFov = focusFov;
+
+        switchingFocus = true;
+        focusBlend = 0.0f;
+    }
+    else {
+        switchingFocus = false;
+    }
+
 
     focusTarget = targetPosition;
 
@@ -280,7 +340,9 @@ aiMatrix4x4 Camera::getViewProjection(
     // Transition between seated and focused FOV.
     float t = focusBlend * focusBlend * (3.0f - 2.0f * focusBlend);
 
-    float fovDegrees = debugOrbit ? 55.0f : seatedFov + (focusFov - seatedFov) * t;
+    float startingFov = switchingFocus ? previousFocusFov : seatedFov;
+
+    float fovDegrees = debugOrbit ? 55.0f : startingFov + (focusFov - startingFov) * t;
 
     float fov = fovDegrees * pi / 180.0f;
     float aspect = static_cast<float>(width) / height;
@@ -331,6 +393,11 @@ aiMatrix4x4 Camera::getViewProjection(
         );
 
         target = eye + direction;
+    }
+
+    if (!debugOrbit && switchingFocus) {
+        eye = previousFocusEye;
+        target = previousFocusTarget;
     }
 
     // Blend between seated and focused camera positions.

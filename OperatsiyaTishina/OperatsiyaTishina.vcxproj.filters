@@ -63,6 +63,9 @@
     <ClCompile Include="MapDrawing.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="BearingNotebook.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\.gitignore" />
@@ -103,6 +106,12 @@
     <None Include="Shaders\pencil.vert">
       <Filter>Shaders</Filter>
     </None>
+    <None Include="Shaders\notebook.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\notebook.vert">
+      <Filter>Shaders</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Shader.h">
@@ -136,6 +145,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="MapDrawing.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="BearingNotebook.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

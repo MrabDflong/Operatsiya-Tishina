@@ -3,6 +3,7 @@
 #include "Signal.h"
 
 #include <optional>
+#include <vector>
 
 // Information currently shown by bearings CRT.
 struct BearingReading {
@@ -46,9 +47,14 @@ public:
 
     const std::optional<BearingCapture>& getLastCapture() const;
 
+    // Saved bearings. Oldest first.
+    const std::vector<BearingCapture>& getCaptures() const;
+
 private:
     BearingReading currentReading;
     std::optional<BearingCapture> lastCapture;
+
+    std::vector<BearingCapture> captures;
 
     float stableReceptionSeconds = 0.0f;
 

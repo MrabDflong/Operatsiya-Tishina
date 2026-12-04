@@ -45,6 +45,18 @@ public:
     void dragTo(const aiVector3D& mapPoint);
     void stopDrag();
 
+   
+    bool findNearestLongEdge(
+        const aiVector3D& mapPoint,
+        float& edgeLocalZ,
+        float tolerance = 0.007f
+    ) const;
+
+    aiVector3D projectOntoLongEdge(
+        const aiVector3D& mapPoint,
+        float edgeLocalZ
+    ) const;
+
     void placeLocalPointAt(
         const aiVector3D& mapPoint,
         float localX,

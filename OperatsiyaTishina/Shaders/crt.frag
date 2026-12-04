@@ -12,12 +12,219 @@ uniform int uContentMilli;
 uniform int uGainMilli;
 uniform int uTimeMilli;
 
+uniform int uFrequencyKHz;
+
 const float PI = 3.14159265359;
 
 // Deterministic pseudo-random value from a 2D position.
 float randomValue(vec2 position) {
     return fract(sin(dot(position, vec2(127.1, 311.7))) * 43758.5453);
 }
+
+
+// Draw an illuminated CRT segment between two points.
+float readoutLine(vec2 p, vec2 a, vec2 b, float thickness) {
+    vec2 ab = b - a;
+
+    float t = clamp(
+        dot(p - a, ab) / dot(ab, ab),
+        0.0,
+        1.0
+    );
+
+    float distanceToLine = length(p - (a + ab * t));
+
+    return 1.0 - smoothstep(
+        thickness,
+        thickness + 0.035,
+        distanceToLine
+    );
+}
+
+// Seven-segment numeral, local coordinates from 0 to 1.
+float readoutDigit(vec2 p, int digit) {
+    if (p.x < -0.15 || p.x > 1.15 ||
+        p.y < -0.15 || p.y > 1.15) {
+        return 0.0;
+    }
+
+    // Segment bits: top, upper-right, lower-right,
+    // bottom, lower-left, upper-left, middle.
+    const int masks[10] = int[10](
+        63, 6, 91, 79, 102,
+        109, 125, 7, 127, 111
+    );
+
+    int mask = masks[clamp(digit, 0, 9)];
+
+    float ink = 0.0;
+
+    if ((mask & 1) != 0) {
+        ink = max(ink, readoutLine(
+            p, vec2(0.16, 0.90), vec2(0.84, 0.90), 0.075
+        ));
+    }
+
+    if ((mask & 2) != 0) {
+        ink = max(ink, readoutLine(
+            p, vec2(0.85, 0.85), vec2(0.85, 0.53), 0.075
+        ));
+    }
+
+    if ((mask & 4) != 0) {
+        ink = max(ink, readoutLine(
+            p, vec2(0.85, 0.47), vec2(0.85, 0.15), 0.075
+        ));
+    }
+
+    if ((mask & 8) != 0) {
+        ink = max(ink, readoutLine(
+            p, vec2(0.16, 0.10), vec2(0.84, 0.10), 0.075
+        ));
+    }
+
+    if ((mask & 16) != 0) {
+        ink = max(ink, readoutLine(
+            p, vec2(0.15, 0.47), vec2(0.15, 0.15), 0.075
+        ));
+    }
+
+    if ((mask & 32) != 0) {
+        ink = max(ink, readoutLine(
+            p, vec2(0.15, 0.85), vec2(0.15, 0.53), 0.075
+        ));
+    }
+
+    if ((mask & 64) != 0) {
+        ink = max(ink, readoutLine(
+            p, vec2(0.16, 0.50), vec2(0.84, 0.50), 0.075
+        ));
+    }
+
+    return ink;
+}
+
+// Simple stroke lettering for M, H and Z.
+// 0 = M, 1 = H, 2 = Z.
+float readoutLetter(vec2 p, int letter) {
+    if (p.x < -0.15 || p.x > 1.15 ||
+        p.y < -0.15 || p.y > 1.15) {
+        return 0.0;
+    }
+
+    float ink = 0.0;
+
+    if (letter == 0) {
+        // M
+        ink = max(ink, readoutLine(
+            p, vec2(0.12, 0.12), vec2(0.12, 0.88), 0.075
+        ));
+        ink = max(ink, readoutLine(
+            p, vec2(0.12, 0.88), vec2(0.50, 0.52), 0.075
+        ));
+        ink = max(ink, readoutLine(
+            p, vec2(0.50, 0.52), vec2(0.88, 0.88), 0.075
+        ));
+        ink = max(ink, readoutLine(
+            p, vec2(0.88, 0.88), vec2(0.88, 0.12), 0.075
+        ));
+    }
+    else if (letter == 1) {
+        // H
+        ink = max(ink, readoutLine(
+            p, vec2(0.12, 0.12), vec2(0.12, 0.88), 0.075
+        ));
+        ink = max(ink, readoutLine(
+            p, vec2(0.88, 0.12), vec2(0.88, 0.88), 0.075
+        ));
+        ink = max(ink, readoutLine(
+            p, vec2(0.12, 0.50), vec2(0.88, 0.50), 0.075
+        ));
+    }
+    else {
+        // Z
+        ink = max(ink, readoutLine(
+            p, vec2(0.12, 0.88), vec2(0.88, 0.88), 0.075
+        ));
+        ink = max(ink, readoutLine(
+            p, vec2(0.88, 0.88), vec2(0.12, 0.12), 0.075
+        ));
+        ink = max(ink, readoutLine(
+            p, vec2(0.12, 0.12), vec2(0.88, 0.12), 0.075
+        ));
+    }
+
+    return ink;
+}
+
+
+float frequencyReadout(vec2 uv, int frequencyKHz) {
+    // Only calculate characters in screen region.
+    if (uv.x < 0.025 || uv.x > 0.395 || uv.y < 0.880 || uv.y > 0.970) {
+        return 0.0;
+    }
+
+    int khz = clamp(frequencyKHz, 0, 99999);
+
+    int wholeMHz = khz / 1000;
+    int fraction = khz % 1000;
+
+    vec2 digitSize = vec2(0.028, 0.060);
+
+    float ink = 0.0;
+
+    ink = max(ink, readoutDigit(
+        (uv - vec2(0.040, 0.893)) / digitSize,
+        wholeMHz / 10
+    ));
+
+    ink = max(ink, readoutDigit(
+        (uv - vec2(0.076, 0.893)) / digitSize,
+        wholeMHz % 10
+    ));
+
+    // Decimal point.
+    ink = max(ink,
+        1.0 - smoothstep(
+            0.0020,
+            0.0035,
+            length(uv - vec2(0.121, 0.900))
+        )
+    );
+
+    ink = max(ink, readoutDigit(
+        (uv - vec2(0.138, 0.893)) / digitSize,
+        fraction / 100
+    ));
+
+    ink = max(ink, readoutDigit(
+        (uv - vec2(0.174, 0.893)) / digitSize,
+        (fraction / 10) % 10
+    ));
+
+    ink = max(ink, readoutDigit(
+        (uv - vec2(0.210, 0.893)) / digitSize,
+        fraction % 10
+    ));
+
+    // MHZ unit lettering.
+    vec2 letterSize = vec2(0.026, 0.052);
+
+    ink = max(ink, readoutLetter(
+        (uv - vec2(0.278, 0.897)) / letterSize, 0
+    ));
+
+    ink = max(ink, readoutLetter(
+        (uv - vec2(0.312, 0.897)) / letterSize, 1
+    ));
+
+    ink = max(ink, readoutLetter(
+        (uv - vec2(0.346, 0.897)) / letterSize, 2
+    ));
+
+    return ink;
+}
+
 
 void main() {
     float strength = clamp(float(uSignalMilli) / 1000.0, 0.0, 1.0);
@@ -174,5 +381,17 @@ void main() {
         scanlines *
         vignette;
 
-    FragColor = vec4(colour, 1.0);
+
+    float frequencyInk = frequencyReadout(
+        vec2(uv.x, 1.0 - uv.y),
+        uFrequencyKHz
+    );
+
+    colour +=
+        vec3(0.08, 1.0, 0.38) *
+        frequencyInk *
+        scanlines *
+        vignette;
+
+    FragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
 }

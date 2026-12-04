@@ -140,10 +140,24 @@ bool DirectionFinder::captureBearing() {
 
     lastCapture = capture;
 
+    captures.push_back(capture);
+
+    // Limit memory use.
+    constexpr std::size_t maximumCaptures = 64;
+
+    if (captures.size() > maximumCaptures) {
+        captures.erase(captures.begin());
+    }
+
     return true;
 }
 
 const std::optional<BearingCapture>&
 DirectionFinder::getLastCapture() const {
     return lastCapture;
+}
+
+const std::vector<BearingCapture>&
+DirectionFinder::getCaptures() const {
+    return captures;
 }

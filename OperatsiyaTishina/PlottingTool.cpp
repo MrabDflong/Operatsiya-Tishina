@@ -60,6 +60,92 @@ bool PlottingTool::contains(
         localZ <= footprint.maxZ + localMargin;
 }
 
+
+bool PlottingTool::findNearestLongEdge(const aiVector3D& mapPoint, float& edgeLocalZ, float tolerance) const {
+    aiVector3D offset = mapPoint - surface.centre;
+
+    float mouseEast = dot(offset, surface.east);
+    float mouseNorth = dot(offset, surface.north);
+
+    float deltaEast = mouseEast - east;
+    float deltaNorth = mouseNorth - north;
+
+    float c = std::cos(angle);
+    float s = std::sin(angle);
+
+    float localX = (deltaEast * c + deltaNorth * s) / scale;
+
+    float localZ = (deltaEast * s - deltaNorth * c) / scale;
+
+    float localTolerance = tolerance / scale;
+
+    if (localX < footprint.minX - localTolerance ||
+        localX > footprint.maxX + localTolerance) {
+        return false;
+    }
+
+    float distanceToMinimum = std::abs(localZ - footprint.minZ);
+
+    float distanceToMaximum = std::abs(localZ - footprint.maxZ);
+
+    if (distanceToMinimum <= distanceToMaximum) {
+        edgeLocalZ = footprint.minZ;
+
+        return distanceToMinimum <= localTolerance;
+    }
+
+    edgeLocalZ = footprint.maxZ;
+
+    return distanceToMaximum <= localTolerance;
+}
+
+aiVector3D PlottingTool::projectOntoLongEdge(const aiVector3D& mapPoint, float edgeLocalZ) const {
+    aiVector3D offset = mapPoint - surface.centre;
+
+    float mouseEast = dot(offset, surface.east);
+    float mouseNorth = dot(offset, surface.north);
+
+    float deltaEast = mouseEast - east;
+    float deltaNorth = mouseNorth - north;
+
+    float c = std::cos(angle);
+    float s = std::sin(angle);
+
+
+    float localX = (deltaEast * c + deltaNorth * s) / scale;
+
+    localX = std::clamp(
+        localX,
+        footprint.minX,
+        footprint.maxX
+    );
+
+
+    constexpr float clearance = 0.00075f;
+
+    float localZ = edgeLocalZ;
+
+    if (edgeLocalZ <= (footprint.minZ + footprint.maxZ) * 0.5f) {
+        localZ -= clearance / scale;
+    }
+    else {
+        localZ += clearance / scale;
+    }
+
+
+    float projectedEast = east + scale * (localX * c + localZ * s);
+
+    float projectedNorth = north + scale * (localX * s - localZ * c);
+
+
+    return
+        surface.centre +
+        surface.east * projectedEast +
+        surface.north * projectedNorth;
+}
+
+
+
 void PlottingTool::beginDrag(const aiVector3D& mapPoint) {
     aiVector3D offset = mapPoint - surface.centre;
 

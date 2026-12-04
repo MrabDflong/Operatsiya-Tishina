@@ -29,6 +29,8 @@ public:
         FocusTarget target
     );
 
+    void setRadioHome(const aiVector3D& targetPosition);
+
     // Check whether camera is fully focused on an object.
     bool isFocusedOn(FocusTarget target) const;
 
@@ -86,6 +88,19 @@ private:
     FocusTarget activeFocus = FocusTarget::Radio;
 
     float focusFov = 45.0f;
+
+	aiVector3D radioHomeTarget;
+
+	bool radioHomeAvailable = false;
+
+	bool returnToRadioPending = false;
+
+    bool switchingFocus = false;
+
+    aiVector3D previousFocusEye;
+    aiVector3D previousFocusTarget;
+
+    float previousFocusFov = 45.0f;
 
     // Camera up-direction. Normally world-up, but plotting map has own direction.
     aiVector3D focusUp = aiVector3D(0.0f, 1.0f, 0.0f);

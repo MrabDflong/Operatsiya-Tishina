@@ -133,6 +133,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="BearingNotebook.cpp" />
     <ClCompile Include="Camera.cpp" />
     <ClCompile Include="DirectionFinder.cpp" />
     <ClCompile Include="InterceptionSystem.cpp" />
@@ -159,6 +160,8 @@
     <None Include="Shaders\bearings.frag" />
     <None Include="Shaders\crt.frag" />
     <None Include="Shaders\crt.vert" />
+    <None Include="Shaders\notebook.frag" />
+    <None Include="Shaders\notebook.vert" />
     <None Include="Shaders\pencil.frag" />
     <None Include="Shaders\pencil.vert" />
     <None Include="Shaders\playback.frag" />
@@ -167,6 +170,7 @@
     <None Include="Shaders\scene.vert" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="BearingNotebook.h" />
     <ClInclude Include="Camera.h" />
     <ClInclude Include="DirectionFinder.h" />
     <ClInclude Include="InterceptionSystem.h" />

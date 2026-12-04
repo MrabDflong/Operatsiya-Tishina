@@ -132,6 +132,46 @@ void MapDrawing::addPoint(const aiVector3D& worldPoint) {
     strokes.back().push_back(point);
 }
 
+void MapDrawing::setStraightStrokeEnd(const aiVector3D& worldPoint) {
+    if (!drawing || strokes.empty()) {
+        return;
+    }
+
+    PencilPoint endpoint;
+
+    if (!toMapPoint(worldPoint, endpoint)) {
+        return;
+    }
+
+    Stroke& stroke = strokes.back();
+
+    if (stroke.empty()) {
+        return;
+    }
+
+    const PencilPoint& start = stroke.front();
+
+    float deltaEast = endpoint.east - start.east;
+    float deltaNorth = endpoint.north - start.north;
+
+    constexpr float minimumLength = 0.00001f;
+
+    if (deltaEast * deltaEast + deltaNorth * deltaNorth < minimumLength * minimumLength) {
+
+        stroke.resize(1);
+        return;
+    }
+
+    if (stroke.size() == 1) {
+        stroke.push_back(endpoint);
+    }
+    else {
+
+        stroke.resize(2);
+        stroke[1] = endpoint;
+    }
+}
+
 void MapDrawing::endStroke() {
     drawing = false;
 }

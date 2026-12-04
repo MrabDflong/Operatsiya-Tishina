@@ -11,6 +11,8 @@ uniform int uBearingMilli;
 
 uniform int uBearingConfidenceMilli;
 
+uniform int uSavedMessageMilli;
+
 uniform int uBearingVisible;
 
 const float PI = 3.14159265359;
@@ -33,6 +35,85 @@ float distanceToSegment(vec2 point, vec2 start, vec2 end) {
 
     return length(point - (start + t * segment));
 }
+
+
+
+int savedGlyphRow(int glyph, int row) {
+    const int rows[77] = int[77](
+        // B
+        30, 17, 17, 30, 17, 17, 30,
+
+        // E
+        31, 16, 16, 30, 16, 16, 31,
+
+        // A
+        14, 17, 17, 31, 17, 17, 17,
+
+        // R
+        30, 17, 17, 30, 20, 18, 17,
+
+        // I
+        14, 4, 4, 4, 4, 4, 14,
+
+        // N
+        17, 25, 21, 19, 17, 17, 17,
+
+        // G
+        15, 16, 16, 23, 17, 17, 15,
+
+        // Space
+        0, 0, 0, 0, 0, 0, 0,
+
+        // S
+        15, 16, 16, 14, 1, 1, 30,
+
+        // V
+        17, 17, 17, 17, 17, 10, 4,
+
+        // D
+        30, 17, 17, 17, 17, 17, 30
+    );
+
+    return rows[glyph * 7 + row];
+}
+
+
+float bearingSavedText(vec2 uv) {
+    const int letters[13] = int[13](
+        0, 1, 2, 3, 4, 5, 6,
+        7,
+        8, 2, 9, 1, 10
+    );
+
+    // 13 characters, each six pixels wide including spacing.
+    vec2 origin = vec2(0.246, 0.080);
+    vec2 pixelSize = vec2(0.0065, 0.0105);
+
+    vec2 local = (uv - origin) / pixelSize;
+
+    if (local.x < 0.0 || local.x >= 78.0 || local.y < 0.0 || local.y >= 7.0) {
+        return 0.0;
+    }
+
+    int pixelX = int(floor(local.x));
+
+    int characterIndex = pixelX / 6;
+    int column = pixelX % 6;
+
+    if (column == 5) {
+        return 0.0;
+    }
+
+    int row = int(floor(local.y));
+
+    int glyph = letters[characterIndex];
+
+    int bits = savedGlyphRow(glyph, row);
+
+    return float((bits >> (4 - column)) & 1);
+}
+
+
 
 void main() {
     float time = float(uTimeMilli) / 1000.0;
@@ -344,9 +425,50 @@ void main() {
         vignette;
 
 
-    FragColor = vec4(
-        clamp(colour, 0.0, 1.0),
-        1.0
-    );
+    FragColor = vec4(clamp(colour, 0.0, 1.0),1.0);
+
+
+    // --------------------------------------------------
+    // Bearing capture confirmation
+    // --------------------------------------------------
+
+    if (uSavedMessageMilli > 0) {
+        float fade = smoothstep(
+            0.0,
+            350.0,
+            float(uSavedMessageMilli)
+        );
+
+
+        float insidePanel =
+            step(0.230, vUV.x) *
+            step(vUV.x, 0.770) *
+            step(0.065, vUV.y) *
+            step(vUV.y, 0.170);
+
+        vec3 panelColour = vec3(
+            0.005,
+            0.028,
+            0.013
+        );
+
+        FragColor.rgb = mix(
+            FragColor.rgb,
+            panelColour,
+            insidePanel * fade * 0.85
+        );
+
+        float textInk = bearingSavedText(vUV);
+
+        vec3 messageColour = vec3(
+            0.08,
+            0.93,
+            0.34
+        );
+
+        FragColor.rgb += messageColour * textInk * fade;
+
+        FragColor.rgb = clamp(FragColor.rgb, 0.0, 1.0);
+    }
 
 }
