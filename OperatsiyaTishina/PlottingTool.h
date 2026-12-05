@@ -80,6 +80,8 @@ public:
     // Restore the original angle.
     void resetOrientation();
 
+    void setRotationPivot(float localX, float localZ);
+
     void draw(const Shader& shader) const;
 
 private:
@@ -92,6 +94,11 @@ private:
     float east = 0.0f;
     float north = 0.0f;
     float angle = 0.0f;
+
+    float rotationPivotX = 0.0f;
+    float rotationPivotZ = 0.0f;
+
+    void setAngleAroundPivot(float newAngle);
 
     bool dragging = false;
 

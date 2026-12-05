@@ -261,25 +261,52 @@ bool PlottingTool::isDragging() const {
     return dragging;
 }
 
-void PlottingTool::rotate(float radians) {
-    angle += radians;
+
+void PlottingTool::setRotationPivot(float localX, float localZ) {
+    rotationPivotX = localX;
+    rotationPivotZ = localZ;
+}
+
+void PlottingTool::setAngleAroundPivot(float newAngle) {
+
+    float oldC = std::cos(angle);
+    float oldS = std::sin(angle);
+
+    float fixedEast = east + scale * (rotationPivotX * oldC + rotationPivotZ * oldS);
+
+    float fixedNorth = north + scale * (rotationPivotX * oldS - rotationPivotZ * oldC);
+
+
+    angle = newAngle;
+
+    float c = std::cos(angle);
+    float s = std::sin(angle);
+
+    east = fixedEast - scale * (rotationPivotX * c + rotationPivotZ * s);
+
+    north = fixedNorth - scale * (rotationPivotX * s -rotationPivotZ * c);
 
     updateTransform();
+}
+
+void PlottingTool::rotate(float radians) {
+    setAngleAroundPivot(angle + radians);
 }
 
 void PlottingTool::rotateQuarterTurn(int direction) {
     constexpr float quarterTurn = 1.57079632679f;
 
-    angle = (std::round(angle / quarterTurn) + direction) * quarterTurn;
+    float newAngle =
+        (std::round(angle / quarterTurn) + direction) *
+        quarterTurn;
 
-    updateTransform();
+    setAngleAroundPivot(newAngle);
 }
 
 void PlottingTool::resetOrientation() {
-    angle = 0.0f;
-
-    updateTransform();
+    setAngleAroundPivot(0.0f);
 }
+
 
 void PlottingTool::constrainToMap() {
     float c = std::cos(angle);

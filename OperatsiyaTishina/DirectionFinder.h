@@ -24,10 +24,12 @@ struct BearingReading {
 struct BearingCapture {
     int transmissionFrequencyKHz = 0;
 
+    int postNumber = 1;
+
     float bearingDegrees = 0.0f;
     float uncertaintyDegrees = 0.0f;
 
-    // Coordinates.
+    // Observer location on Sector 04 grid.
     float observerEast = 0.0f;
     float observerNorth = 0.0f;
 };
@@ -44,6 +46,8 @@ public:
 
     // Save bearing when reception is stable.
     bool captureBearing();
+
+    bool requestRemoteBearings();
 
     const std::optional<BearingCapture>& getLastCapture() const;
 

@@ -286,6 +286,9 @@ void BearingNotebook::update(const std::vector<BearingCapture>& captures, std::s
             << std::setfill('0')
             << std::setw(2)
             << captureIndex + 1
+            << "   RP-"
+            << std::setw(2)
+            << capture.postNumber
             << "   "
             << capture.transmissionFrequencyKHz
             << " KHZ";
@@ -300,10 +303,13 @@ void BearingNotebook::update(const std::vector<BearingCapture>& captures, std::s
         measurement
             << std::fixed
             << std::setprecision(1)
+            << "E " << capture.observerEast
+            << " N " << capture.observerNorth
+            << "   "
             << std::setfill('0')
             << std::setw(5)
             << capture.bearingDegrees
-            << " DEG  +/- "
+            << " +/- "
             << capture.uncertaintyDegrees
             << " DEG";
 

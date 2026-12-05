@@ -79,7 +79,7 @@ int main() {
 
         Model ruler("../Assets/Models/Plotting_Ruler.glb");
 
-        Model protractor("../Assets/Models/Plotting_Protractor.glb");
+        Model protractor("../Assets/Models/Plotting_ProtractorBlack.glb");
 
         Model pencil("../Assets/Models/Draughting_Pencil.glb");
 
@@ -161,6 +161,11 @@ int main() {
             instrumentScale,
             -0.31f,
             0.08f
+        );
+
+        rulerTool.setRotationPivot(
+            0.0f,
+            rulerFootprint.minZ
         );
 
         PlottingTool protractorTool(
@@ -287,6 +292,8 @@ int main() {
 
         bool previousBearingPressed = false;
 
+        bool previousRemotePressed = false;
+
         double bearingSavedUntil = 0.0;
 
         // Track mouse dragging on the radio's tuning knob.
@@ -373,6 +380,10 @@ int main() {
 
             // Update camera movement, rotation and input.
             camera.update(window, deltaTime);
+
+
+            bool bearingButtonRequested = false;
+
 
             // --------------------------------------------------
             // Right-click: close, deselect, navigate back
@@ -927,19 +938,18 @@ int main() {
                         PlottingTool* clickedTool = nullptr;
                         aiVector3D clickedMapPoint;
 
-                        if (camera.isFocusedOn(FocusTarget::Map) &&
-                            mapPointUnderMouse(mouseX, mouseY, clickedMapPoint)) {
+                        if (camera.isFocusedOn(FocusTarget::Map) && mapPointUnderMouse(mouseX, mouseY, clickedMapPoint)) {
 
-                            if (selectedTool != nullptr &&
+                            if (rulerTool.contains(clickedMapPoint)) {
+                                clickedTool = &rulerTool;
+                            }
+                            else if (selectedTool != nullptr &&
                                 selectedTool->contains(clickedMapPoint)) {
 
                                 clickedTool = selectedTool;
                             }
                             else if (protractorTool.contains(clickedMapPoint)) {
                                 clickedTool = &protractorTool;
-                            }
-                            else if (rulerTool.contains(clickedMapPoint)) {
-                                clickedTool = &rulerTool;
                             }
                             else if (pencilTool.contains(clickedMapPoint)) {
                                 clickedTool = &pencilTool;
@@ -1056,6 +1066,10 @@ int main() {
                                 name.rfind("Switch ", 0) == 0 &&
                                 name.find("cap.003") != std::string::npos;
 
+                            bool isBearingButton =
+                                name.rfind("Switch ", 0) == 0 &&
+                                name.find("cap.002") != std::string::npos;
+
 
                             bool canClickRecorder =
                                 camera.isFocusedOn(FocusTarget::Radio) ||
@@ -1076,6 +1090,11 @@ int main() {
                                     toggleRadioMute();
 
                                     std::cout << "Physical MUTE button pressed.\n";
+                                }
+                                else if (isBearingButton) {
+                                    bearingButtonRequested = true;
+
+                                    std::cout << "Physical BEARING button pressed.\n";
                                 }
                             }
 
@@ -1173,11 +1192,14 @@ int main() {
                                 isBandwidthKnob ||
                                 isPlayButton ||
                                 isRecordButton ||
-                                isMuteButton;
+                                isMuteButton ||
+                                isBearingButton;
 
                             bool keepMonitorFocus =
                                 (isBandwidthKnob || isPlayButton ||
-                                    isRecordButton || isMuteButton) &&
+                                    isRecordButton || isMuteButton ||
+                                    isBearingButton) &&
+                                camera.isFocusedOn(FocusTarget::Monitor);
                                 camera.isFocusedOn(FocusTarget::Monitor);
   
                             bool keepRadioFocus = 
@@ -1653,7 +1675,7 @@ int main() {
 
                 bool bearingPressed = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
 
-                if (bearingPressed && !previousBearingPressed) {
+                if ((bearingPressed && !previousBearingPressed) || bearingButtonRequested) {
 
                     if (directionFinder.captureBearing()) {
 
@@ -1686,6 +1708,54 @@ int main() {
                 }
 
                 previousBearingPressed = bearingPressed;
+
+                // --------------------------------------------------
+                // Request remote direction-finding reports
+                // --------------------------------------------------
+
+                bool remotePressed =
+                    glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
+
+                if (remotePressed && !previousRemotePressed) {
+                    if (directionFinder.requestRemoteBearings()) {
+                        // Refresh the notebook with the new readings.
+                        notebookPage = 0;
+
+                        bearingNotebook.update(
+                            directionFinder.getCaptures(),
+                            notebookPage
+                        );
+
+                        std::cout
+                            << "Remote bearings received from "
+                            << "RP-02 and RP-03.\n";
+
+                        const auto& captures = directionFinder.getCaptures();
+
+                        for (const BearingCapture& capture : captures) {
+                            if (capture.transmissionFrequencyKHz ==
+                                directionFinder.getReading().transmissionFrequencyKHz &&
+                                capture.postNumber != 1) {
+
+                                std::cout
+                                    << "RP-0" << capture.postNumber
+                                    << " | E " << std::fixed
+                                    << std::setprecision(1) << capture.observerEast
+                                    << " N " << capture.observerNorth
+                                    << " | Bearing " << capture.bearingDegrees
+                                    << " degrees\n";
+                            }
+                        }
+                    }
+                    else {
+                        std::cout
+                            << "Remote readings unavailable. "
+                            << "Capture a stable local bearing first, "
+                            << "or reports have already been received.\n";
+                    }
+                }
+
+                previousRemotePressed = remotePressed;
 
                 // Once recording finishes, obtain waveform.
                 if (!waveformReady && radioAudio.captureFinished() && interception.getState() != InterceptionState::Recording) {

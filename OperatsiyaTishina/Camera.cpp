@@ -182,17 +182,56 @@ void Camera::update(GLFWwindow* window, float deltaTime) {
 
             float viewWidth = viewHeight * static_cast<float>(windowWidth) / windowHeight;
 
+
             if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) {
+
                 float deltaX = static_cast<float>(mouseX - previousMouseX);
+
                 float deltaY = static_cast<float>(mouseY - previousMouseY);
 
+                // Dragging right/down moves the map right/down.
                 mapPanX -= deltaX * viewWidth / windowWidth;
                 mapPanY += deltaY * viewHeight / windowHeight;
             }
 
+            // --------------------------------------------------
+            // WASD navigation across the plotting map
+            // --------------------------------------------------
+
+            float moveEast = 0.0f;
+            float moveNorth = 0.0f;
+
+            if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+                moveNorth += 1.0f;
+            }
+
+            if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+                moveNorth -= 1.0f;
+            }
+
+            if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
+                moveEast -= 1.0f;
+            }
+
+            if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
+                moveEast += 1.0f;
+            }
+
+            float movementLength = std::sqrt(moveEast * moveEast + moveNorth * moveNorth);
+
+            if (movementLength > 0.0f) {
+                moveEast /= movementLength;
+                moveNorth /= movementLength;
+
+                float panSpeed = viewHeight * 0.85f * std::min(dt, 0.05f);
+
+                mapPanX += moveEast * panSpeed;
+                mapPanY += moveNorth * panSpeed;
+            }
 
             float maxPanX = std::max(0.0f, (mapWidth - viewWidth) * 0.5f);
             float maxPanY = std::max(0.0f, (mapHeight - viewHeight) * 0.5f);
+
 
             mapPanX = std::clamp(mapPanX, -maxPanX, maxPanX);
             mapPanY = std::clamp(mapPanY, -maxPanY, maxPanY);
@@ -212,9 +251,9 @@ void Camera::onScroll(double yOffset) {
         orbitZoom = std::clamp(orbitZoom, 0.3f, 3.0f);
     }
     else if (focusActive && activeFocus == FocusTarget::Map) {
-        // Wheel up = closer to paper and vice versa.
         mapDistance *= std::pow(0.85f, static_cast<float>(yOffset));
-        mapDistance = std::clamp(mapDistance, 0.50f, 1.70f);
+        mapDistance = std::clamp(mapDistance, 0.12f, 1.70f);
+
         updateMapFocus();
     }
     else if (!focusActive && focusBlend == 0.0f) {
