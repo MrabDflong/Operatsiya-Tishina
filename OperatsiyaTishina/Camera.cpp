@@ -56,30 +56,13 @@ void Camera::update(GLFWwindow* window, float deltaTime) {
     bool escapePressed = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
 
     if (escapePressed && !previousEscape) {
-        if (focusActive && activeFocus != FocusTarget::Radio && radioHomeAvailable) {
-
-            if (focusBlend >= 1.0f) {
-                focusOn(radioHomeTarget, FocusTarget::Radio);
-            }
-            else {
-                returnToRadioPending = true;
-            }
-        }
-        else if (focusActive || focusBlend > 0.0f) {
-            focusActive = false;
-            returnToRadioPending = false;
-
-            if (switchingFocus) {
-                switchingFocus = false;
-                focusBlend = 0.0f;
-            }
-        }
-        else {
+        if (!goBack()) {
             glfwSetWindowShouldClose(window, true);
         }
     }
 
     previousEscape = escapePressed;
+
 
     // Animate towards or away from the focused camera.
     constexpr float transitionDuration = 0.45f;
@@ -246,6 +229,33 @@ void Camera::setRadioHome(const aiVector3D& targetPosition) {
     radioHomeAvailable = true;
 }
 
+
+bool Camera::goBack() {
+    if (!focusActive && focusBlend <= 0.0f) {
+        return false;
+    }
+
+    if (focusActive && activeFocus != FocusTarget::Radio && radioHomeAvailable) {
+
+        if (focusBlend >= 1.0f) {
+            focusOn(radioHomeTarget, FocusTarget::Radio);
+        }
+        else {
+            returnToRadioPending = true;
+        }
+    }
+    else {
+        focusActive = false;
+        returnToRadioPending = false;
+
+        if (switchingFocus) {
+            switchingFocus = false;
+            focusBlend = 0.0f;
+        }
+    }
+
+    return true;
+}
 
 
 bool Camera::focusOn(const aiVector3D& targetPosition, FocusTarget target) {

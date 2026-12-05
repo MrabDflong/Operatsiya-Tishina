@@ -150,5 +150,8 @@
     <ClInclude Include="BearingNotebook.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="MapGrid.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

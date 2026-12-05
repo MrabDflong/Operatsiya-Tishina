@@ -29,6 +29,8 @@ public:
         FocusTarget target
     );
 
+    bool goBack();
+
     void setRadioHome(const aiVector3D& targetPosition);
 
     // Check whether camera is fully focused on an object.

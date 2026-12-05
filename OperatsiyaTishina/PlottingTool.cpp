@@ -146,6 +146,68 @@ aiVector3D PlottingTool::projectOntoLongEdge(const aiVector3D& mapPoint, float e
 
 
 
+
+bool PlottingTool::snapToGraduatedArc(const aiVector3D& mapPoint, aiVector3D& snappedPoint, float radiusLocal, float tolerance) const {
+    aiVector3D offset = mapPoint - surface.centre;
+
+    float mouseEast = dot(offset, surface.east);
+    float mouseNorth = dot(offset, surface.north);
+
+    float deltaEast = mouseEast - east;
+    float deltaNorth = mouseNorth - north;
+
+    float c = std::cos(angle);
+    float s = std::sin(angle);
+
+
+    float localX = (deltaEast * c + deltaNorth * s) / scale;
+
+    float localZ = (deltaEast * s - deltaNorth * c) / scale;
+
+
+    if (localZ > 0.0f) {
+        return false;
+    }
+
+    float distanceFromCentre = std::sqrt(
+        localX * localX + localZ * localZ
+    );
+
+    float localTolerance = tolerance / scale;
+
+
+    if (std::abs(distanceFromCentre - radiusLocal) > localTolerance) {
+        return false;
+    }
+
+    float cursorAngle = std::atan2(localX, -localZ);
+
+    constexpr float pi = 3.14159265358979323846f;
+    constexpr float halfDegree = pi / 360.0f;
+
+    float snappedAngle = std::round(cursorAngle / halfDegree) * halfDegree;
+
+
+    constexpr float clearance = 0.0015f;
+
+    float markRadius = radiusLocal + clearance / scale;
+
+    float markLocalX = std::sin(snappedAngle) * markRadius;
+
+    float markLocalZ = -std::cos(snappedAngle) * markRadius;
+
+    float markEast = east + scale * (markLocalX * c + markLocalZ * s);
+
+    float markNorth = north + scale * (markLocalX * s - markLocalZ * c);
+
+    snappedPoint = surface.centre + surface.east * markEast + surface.north * markNorth;
+
+    return true;
+}
+
+
+
+
 void PlottingTool::beginDrag(const aiVector3D& mapPoint) {
     aiVector3D offset = mapPoint - surface.centre;
 

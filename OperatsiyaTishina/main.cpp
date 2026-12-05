@@ -200,14 +200,17 @@ int main() {
         bool previousPageUpPressed = false;
         bool previousPageDownPressed = false;
 
+        bool previousCentrePressed = false;
+
         std::array<bool, 4> previousViewKeys{};
 
         bool pencilMode = false;
         bool pencilStrokeActive = false;
 
         bool rulerStrokeActive = false;
-
         float rulerStrokeEdgeZ = 0.0f;
+
+        bool previousRightPressed = false;
 
         bool previousPPressed = false;
         bool previousUndoPressed = false;
@@ -370,6 +373,71 @@ int main() {
 
             // Update camera movement, rotation and input.
             camera.update(window, deltaTime);
+
+            // --------------------------------------------------
+            // Right-click: close, deselect, navigate back
+            // --------------------------------------------------
+
+            bool rightPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+
+            if (rightPressed && !previousRightPressed) {
+
+                bool leftPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+
+                bool toolDragging = selectedTool != nullptr && selectedTool->isDragging();
+
+                bool toolRotating =
+                    selectedTool != nullptr &&
+                    (
+                        glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS ||
+                        glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS ||
+                        glfwGetKey(window, GLFW_KEY_PAGE_UP) == GLFW_PRESS ||
+                        glfwGetKey(window, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS
+                        );
+
+                bool toolBusy = (leftPressed && (pencilStrokeActive || toolDragging)) || toolRotating;
+
+                // Close bearing notebook.
+                if (notebookOpen) {
+                    notebookOpen = false;
+
+                    std::cout << "Bearing notebook closed.\n";
+                }
+
+                // Deselect active plotting instrument.
+                else if (
+                    camera.isFocusedOn(FocusTarget::Map) &&
+                    (pencilMode || selectedTool != nullptr)
+                    ) {
+                    // Do not interrupt in-use instrument.
+                    if (!toolBusy) {
+                        if (pencilStrokeActive) {
+                            mapDrawing.endStroke();
+                            pencilStrokeActive = false;
+                        }
+
+                        rulerStrokeActive = false;
+                        pencilMode = false;
+
+                        if (selectedTool != nullptr) {
+                            selectedTool->stopDrag();
+                            selectedTool = nullptr;
+                        }
+
+                        std::cout << "Plotting instrument deselected.\n";
+                    }
+                }
+
+                // Go back one camera view.
+                else {
+                    // Right-click doesn't close game.
+                    camera.goBack();
+                }
+            }
+
+            previousRightPressed = rightPressed;
+
+
 
 
             // --------------------------------------------------
@@ -775,6 +843,54 @@ int main() {
                         return true;
                 };
 
+
+
+                // --------------------------------------------------
+                // Place selected protractor's centre under mouse
+                // --------------------------------------------------
+
+                bool centrePressed = glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
+
+                if (centrePressed &&
+                    !previousCentrePressed &&
+                    camera.isFocusedOn(FocusTarget::Map) &&
+                    !notebookOpen &&
+                    !pencilMode &&
+                    selectedTool == &protractorTool &&
+                    !protractorTool.isDragging()) {
+
+                    double mouseX = 0.0;
+                    double mouseY = 0.0;
+
+                    glfwGetCursorPos(window, &mouseX, &mouseY);
+
+                    aiVector3D hitOnMap;
+
+                    if (mapPointUnderMouse(mouseX, mouseY, hitOnMap)) {
+                        aiVector3D offset = hitOnMap - mapCentre;
+
+                        float hitEast = mapDot(offset, mapEast);
+                        float hitNorth = mapDot(offset, mapNorth);
+
+                        if (std::abs(hitEast) <= mapSurface.width * 0.5f && std::abs(hitNorth) <= mapSurface.height * 0.5f) {
+
+                            // The brass centre sight is at local (0, 0).
+                            protractorTool.placeLocalPointAt(
+                                hitOnMap,
+                                0.0f,
+                                0.0f
+                            );
+
+                            std::cout << "Protractor centre positioned.\n";
+                        }
+                    }
+                }
+
+                previousCentrePressed = centrePressed;
+
+
+
+
                 // Detect new left mouse click.
                 bool mouseLeftPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
@@ -851,17 +967,9 @@ int main() {
                                         std::cout << "Pencil stroke erased.\n";
                                     }
                                 }
-                                else if (shiftPressed &&
-                                    rulerTool.findNearestLongEdge(
-                                        drawPoint,
-                                        rulerStrokeEdgeZ
-                                    )) {
+                                else if (shiftPressed && rulerTool.findNearestLongEdge(drawPoint, rulerStrokeEdgeZ)) {
 
-                                    aiVector3D snappedPoint =
-                                        rulerTool.projectOntoLongEdge(
-                                            drawPoint,
-                                            rulerStrokeEdgeZ
-                                        );
+                                    aiVector3D snappedPoint = rulerTool.projectOntoLongEdge(drawPoint, rulerStrokeEdgeZ);
 
                                     pencilStrokeActive = mapDrawing.beginStroke(snappedPoint);
 
@@ -872,7 +980,22 @@ int main() {
                                     }
                                 }
                                 else {
-                                    pencilStrokeActive = mapDrawing.beginStroke(drawPoint);
+                                    aiVector3D protractorMark;
+
+                                    if (shiftPressed && protractorTool.snapToGraduatedArc(drawPoint, protractorMark)) {
+
+                                        if (mapDrawing.beginStroke(protractorMark)) {
+                                            mapDrawing.endStroke();
+
+                                            pencilStrokeActive = false;
+                                            rulerStrokeActive = false;
+
+                                            std::cout << "Protractor graduation marked.\n";
+                                        }
+                                    }
+                                    else {
+                                        pencilStrokeActive = mapDrawing.beginStroke(drawPoint);
+                                    }
                                 }
                             }
                         }
@@ -884,16 +1007,24 @@ int main() {
                             }
 
                             selectedTool = clickedTool;
-                            selectedTool->beginDrag(clickedMapPoint);
 
-                            if (selectedTool == &rulerTool) {
-                                std::cout << "Ruler selected. Drag to move; Q/E to rotate.\n";
-                            }
-                            else if (selectedTool == &protractorTool) {
-                                std::cout << "Protractor selected. Drag to move; Q/E to rotate.\n";
+                            if (selectedTool == &pencilTool) {
+                                pencilMode = true;
+
+                                pencilStrokeActive = false;
+                                rulerStrokeActive = false;
+
+                                std::cout << "Pencil mode enabled. Left-drag to draw.\n";
                             }
                             else {
-                                std::cout << "Pencil selected. Press P to draw.\n";
+                                selectedTool->beginDrag(clickedMapPoint);
+
+                                if (selectedTool == &rulerTool) {
+                                    std::cout << "Ruler selected. Drag to move; Q/E to rotate.\n";
+                                }
+                                else if (selectedTool == &protractorTool) {
+                                    std::cout << "Protractor selected. Drag to move; Q/E to rotate.\n";
+                                }
                             }
                         }
                         else if (selected) {

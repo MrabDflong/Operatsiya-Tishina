@@ -52,6 +52,13 @@ public:
         float tolerance = 0.007f
     ) const;
 
+    bool snapToGraduatedArc(
+        const aiVector3D& mapPoint,
+        aiVector3D& snappedPoint,
+        float radiusLocal = 0.08425f,
+        float tolerance = 0.006f
+    ) const;
+
     aiVector3D projectOntoLongEdge(
         const aiVector3D& mapPoint,
         float edgeLocalZ

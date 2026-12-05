@@ -175,6 +175,7 @@
     <ClInclude Include="DirectionFinder.h" />
     <ClInclude Include="InterceptionSystem.h" />
     <ClInclude Include="MapDrawing.h" />
+    <ClInclude Include="MapGrid.h" />
     <ClInclude Include="Model.h" />
     <ClInclude Include="PlottingTool.h" />
     <ClInclude Include="Radio.h" />

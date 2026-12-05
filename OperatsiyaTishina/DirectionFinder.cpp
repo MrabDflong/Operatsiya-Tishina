@@ -1,29 +1,11 @@
 #include "DirectionFinder.h"
+#include "MapGrid.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 namespace {
-    constexpr float pi = 3.14159265358979323846f;
-
-    constexpr float listeningPostEast = 12.0f;
-    constexpr float listeningPostNorth = 18.0f;
-
-    struct TransmitterPosition {
-        int frequencyKHz;
-        float east;
-        float north;
-    };
-
-    constexpr std::array<TransmitterPosition, 4> transmitters{ {
-        { 6532, 48.0f, 62.0f },  // Station 7
-        { 6570, 63.0f, 29.0f },  // Nearby transmission
-        { 8425,  8.0f, 53.0f },
-        { 10900, 70.0f,  8.0f }
-    } };
-
-    // Keep angle between 0 and 360.
     float normaliseBearing(float degrees) {
         float result = std::fmod(degrees, 360.0f);
 
@@ -37,16 +19,7 @@ namespace {
 
 void DirectionFinder::update(const SignalReading& signal, float deltaTime, float elapsedTime) {
 
-    const TransmitterPosition* selected = nullptr;
-
-    for (const TransmitterPosition& transmitter : transmitters) {
-        if (transmitter.frequencyKHz ==
-            signal.transmissionFrequencyKHz) {
-
-            selected = &transmitter;
-            break;
-        }
-    }
+    const MapGrid::Transmitter* selected = MapGrid::findTransmitter(signal.transmissionFrequencyKHz);
 
 
     if (selected == nullptr ||
@@ -58,14 +31,12 @@ void DirectionFinder::update(const SignalReading& signal, float deltaTime, float
         return;
     }
 
-    float deltaEast = selected->east - listeningPostEast;
+    // RP-01 is the player's own listening station.
+    const MapGrid::Position& observer = MapGrid::listeningPosts[0].position;
 
-    float deltaNorth = selected->north - listeningPostNorth;
-
-    // atan2(east, north) produces a bearing measured clockwise from north.
-    float trueBearing = normaliseBearing(
-        std::atan2(deltaEast, deltaNorth) *
-        180.0f / pi
+    float trueBearing = MapGrid::bearingDegrees(
+        observer,
+        selected->position
     );
 
     // Bearing confidence.
