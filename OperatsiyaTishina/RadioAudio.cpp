@@ -23,6 +23,12 @@ RadioAudio::RadioAudio() {
     // Load WAV.
     loadVoice("../Assets/Audio/Interception_01.wav");
 
+    loadNotification("../Assets/Audio/Incoming_Teleprinter_RTTY.wav");
+
+
+    // Temporary AI background music.
+    loadBackgroundMusic("../Assets/Audio/Sector_04_The_Late_Watch_Chamber.wav");
+
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
 
     config.playback.format = ma_format_f32;
@@ -107,6 +113,101 @@ void RadioAudio::loadVoice(const char* path) {
     std::cout << "Voice recording loaded: " << static_cast<float>(voiceSamples.size()) / sampleRate << " seconds.\n";
 }
 
+void RadioAudio::loadNotification(const char* path) {
+    ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, static_cast<ma_uint32>(sampleRate));
+
+    ma_decoder decoder{};
+
+    if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) {
+        std::cerr << "Warning: Incoming alert sound not found: " << path << '\n';
+        return;
+    }
+
+    constexpr std::size_t chunkSize = 4096;
+    std::array<float, chunkSize> chunk{};
+
+    while (true) {
+        ma_uint64 framesRead = 0;
+        ma_result result = ma_decoder_read_pcm_frames(&decoder, chunk.data(), chunk.size(), &framesRead);
+
+        notificationSamples.insert(
+            notificationSamples.end(), chunk.data(),
+            chunk.data() + static_cast<std::size_t>(framesRead)
+        );
+
+        if (result != MA_SUCCESS || framesRead < chunk.size()) {
+            break;
+        }
+    }
+
+    ma_decoder_uninit(&decoder);
+
+    notificationCursor = notificationSamples.size();
+
+    std::cout << "Incoming alert sound loaded: "
+        << notificationSamples.size() / sampleRate
+        << " seconds.\n";
+}
+
+
+void RadioAudio::loadBackgroundMusic(const char* path) {
+
+    ma_decoder_config config = ma_decoder_config_init(
+        ma_format_f32,
+        2,
+        static_cast<ma_uint32>(sampleRate)
+    );
+
+    ma_decoder decoder{};
+
+    if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) {
+        std::cerr
+            << "Warning: Background music not found: "
+            << path << '\n';
+        return;
+    }
+
+    constexpr ma_uint64 chunkFrames = 2048;
+
+
+    std::array<float, chunkFrames * 2> chunk{};
+
+    while (true) {
+        ma_uint64 framesRead = 0;
+
+        ma_result result = ma_decoder_read_pcm_frames(
+            &decoder,
+            chunk.data(),
+            chunkFrames,
+            &framesRead
+        );
+
+        if (framesRead > 0) {
+            backgroundSamples.insert(
+                backgroundSamples.end(),
+                chunk.data(),
+                chunk.data() +
+                static_cast<std::size_t>(framesRead) * 2
+            );
+        }
+
+        if (result != MA_SUCCESS || framesRead < chunkFrames) {
+            break;
+        }
+    }
+
+    ma_decoder_uninit(&decoder);
+
+    backgroundCursor = 0;
+
+    std::cout
+        << "Background music loaded: "
+        << backgroundSamples.size() / (sampleRate * 2.0f)
+        << " seconds.\n";
+}
+
+
+
 void RadioAudio::update(const SignalReading& reading, int gainPercent) {
     targetStationKHz.store(reading.transmissionFrequencyKHz);
 
@@ -147,6 +248,12 @@ void RadioAudio::toggleMute() {
 
 bool RadioAudio::isMuted() const {
     return muted.load();
+}
+
+void RadioAudio::playIncomingMessage() {
+    if (deviceReady && !notificationSamples.empty()) {
+        notificationRequested.store(true);
+    }
 }
 
 
@@ -232,7 +339,7 @@ bool RadioAudio::getCapturedWaveform(std::array<float, 64>& waveform) const {
 
         // Sample the captured audio at intervals.
         for (std::size_t j = begin; j < end; j += 8) {
-            peak = std::max(peak, std::abs(capturedSamples[j]));
+            peak = (std::max)(peak, std::abs(capturedSamples[j]));
         }
 
         // Scale the waveform to fit the CRT.
@@ -257,6 +364,11 @@ void RadioAudio::dataCallback(ma_device* device, void* output, const void* input
 
 
 void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
+
+    if (notificationRequested.exchange(false)) {
+        notificationCursor = 0;
+    }
+
 
     // Process recording commands on audio thread.
     if (captureRequested.exchange(false)) {
@@ -458,14 +570,51 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
             }
         }
 
-        // Apply speaker mute
 
-        // Mute the speaker only, not the recording.
-        sample = std::clamp(sample * smoothedMuteLevel, -0.75f, 0.75f);
+        // --------------------------------------------------
+        // Mix radio, background music and incoming alerts
+        // --------------------------------------------------
 
-        // Write output to both stereo channels.
-        output[i * 2] = sample;
-        output[i * 2 + 1] = sample;
+        float leftSample = sample;
+        float rightSample = sample;
+
+        if (backgroundSamples.size() >= 2) {
+
+            if (backgroundCursor + 1 >= backgroundSamples.size()) {
+                backgroundCursor = 0;
+            }
+
+            constexpr float musicVolume = 0.13f;
+
+            leftSample += backgroundSamples[backgroundCursor] * musicVolume;
+
+            rightSample += backgroundSamples[backgroundCursor + 1] * musicVolume;
+
+            backgroundCursor += 2;
+        }
+
+        if (notificationCursor < notificationSamples.size()) {
+
+            float notification = notificationSamples[notificationCursor++] * 0.90f;
+
+            leftSample += notification;
+            rightSample += notification;
+        }
+
+        leftSample = std::clamp(
+            leftSample * smoothedMuteLevel,
+            -0.85f,
+            0.85f
+        );
+
+        rightSample = std::clamp(
+            rightSample * smoothedMuteLevel,
+            -0.85f,
+            0.85f
+        );
+
+        output[i * 2] = leftSample;
+        output[i * 2 + 1] = rightSample;
 
         ++sampleCounter;
 
@@ -475,6 +624,7 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
     if (recordingNow) {
         capturedFrames.store(captureCursor);
     }
+
 
     if (playingNow) {
         playedFrames.store(playbackCursor);

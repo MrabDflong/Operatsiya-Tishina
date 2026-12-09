@@ -23,6 +23,8 @@ public:
     void toggleMute();
     bool isMuted() const;
 
+    void playIncomingMessage();
+
     // Length of one recording in seconds.
     static constexpr int captureDurationSeconds = 18;
     static constexpr int captureSampleRate = 48000;
@@ -51,11 +53,23 @@ private:
 
     void loadVoice(const char* path);
 
+    void loadNotification(const char* path);
+
+    void loadBackgroundMusic(const char* path);
+
     ma_device device{};
     bool deviceReady = false;
 
     std::vector<float> voiceSamples;
     std::size_t voiceCursor = 0;
+
+    std::vector<float> notificationSamples;
+    std::size_t notificationCursor = 0;
+    std::atomic<bool> notificationRequested{ false };
+
+
+    std::vector<float> backgroundSamples;
+    std::size_t backgroundCursor = 0;
 
     // Capture
     std::vector<float> capturedSamples;

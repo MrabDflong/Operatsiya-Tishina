@@ -135,6 +135,7 @@
   <ItemGroup>
     <ClCompile Include="BearingNotebook.cpp" />
     <ClCompile Include="Camera.cpp" />
+    <ClCompile Include="CommunicationsDisplay.cpp" />
     <ClCompile Include="DirectionFinder.cpp" />
     <ClCompile Include="InterceptionSystem.cpp" />
     <ClCompile Include="main.cpp" />
@@ -143,10 +144,12 @@
       <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/analyze- %(AdditionalOptions)</AdditionalOptions>
       <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/analyze- %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
+    <ClCompile Include="MissionCommunications.cpp" />
     <ClCompile Include="Model.cpp" />
     <ClCompile Include="PlottingTool.cpp" />
     <ClCompile Include="Radio.cpp" />
     <ClCompile Include="RadioAudio.cpp" />
+    <ClCompile Include="RemoteBearingSystem.cpp" />
     <ClCompile Include="Shader.cpp" />
     <ClCompile Include="Signal.cpp" />
     <ClCompile Include="Texture.cpp" />
@@ -158,6 +161,8 @@
     <None Include="Shaders\basic.frag" />
     <None Include="Shaders\basic.vert" />
     <None Include="Shaders\bearings.frag" />
+    <None Include="Shaders\communications.frag" />
+    <None Include="Shaders\communications.vert" />
     <None Include="Shaders\crt.frag" />
     <None Include="Shaders\crt.vert" />
     <None Include="Shaders\notebook.frag" />
@@ -170,16 +175,22 @@
     <None Include="Shaders\scene.vert" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="BearingMeasurement.h" />
     <ClInclude Include="BearingNotebook.h" />
     <ClInclude Include="Camera.h" />
+    <ClInclude Include="CommunicationsDisplay.h" />
     <ClInclude Include="DirectionFinder.h" />
     <ClInclude Include="InterceptionSystem.h" />
     <ClInclude Include="MapDrawing.h" />
     <ClInclude Include="MapGrid.h" />
+    <ClInclude Include="MissionCommunications.h" />
+    <ClInclude Include="MissionGridReport.h" />
     <ClInclude Include="Model.h" />
+    <ClInclude Include="PageSlide.h" />
     <ClInclude Include="PlottingTool.h" />
     <ClInclude Include="Radio.h" />
     <ClInclude Include="RadioAudio.h" />
+    <ClInclude Include="RemoteBearingSystem.h" />
     <ClInclude Include="Shader.h" />
     <ClInclude Include="Signal.h" />
     <ClInclude Include="Texture.h" />

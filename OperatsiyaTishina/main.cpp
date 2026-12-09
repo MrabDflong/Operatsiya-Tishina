@@ -12,9 +12,15 @@
 #include "RadioAudio.h"
 #include "InterceptionSystem.h"
 #include "DirectionFinder.h"
+#include "RemoteBearingSystem.h"
 #include "PlottingTool.h"
 #include "MapDrawing.h"
 #include "BearingNotebook.h"
+#include "MissionCommunications.h"
+#include "CommunicationsDisplay.h"
+#include "PageSlide.h"
+#include "MissionGridReport.h"
+
 
 #include <algorithm>
 #include <array>
@@ -74,6 +80,9 @@ int main() {
         Shader pencilShader("Shaders/pencil.vert", "Shaders/pencil.frag");
 
         Shader notebookShader("Shaders/notebook.vert", "Shaders/notebook.frag");
+
+        Shader communicationsShader("Shaders/communications.vert", "Shaders/communications.frag");
+        CommunicationsDisplay communicationsDisplay;
 
         Model room("../Assets/Models/ListeningRoom_Instruments_Gone.glb");
 
@@ -259,6 +268,10 @@ int main() {
 
         DirectionFinder directionFinder;
 
+        RemoteBearingSystem remoteBearingSystem;
+
+        MissionCommunications missionCommunications;
+
         // Captured bearings displayed here.
         BearingNotebook bearingNotebook;
 
@@ -268,9 +281,37 @@ int main() {
         bool notebookOpen = false;
         std::size_t notebookPage = 0;
 
+        PageSlide notebookSlide;
+
+        std::string incomingNotice;
+        double incomingNoticeUntil = 0.0;
+
+        std::string lastWindowTitle;
+
         bool previousLPressed = false;
         bool previousOlderPressed = false;
         bool previousNewerPressed = false;
+
+
+        // Mission location-report interface.
+        MissionGridReport gridReport;
+
+        bool previousGPressed = false;
+        bool previousSubmitPressed = false;
+        bool previousGridBackspace = false;
+
+        std::array<bool, 10> previousGridDigits{};
+
+
+        double lastGridOpenedAt = -1000.0;
+        double lastNotebookOpenedAt = -1000.0;
+
+
+        // Comms
+        bool previousI = false;
+        bool previousComma = false;
+        bool previousPeriod = false;
+
 
         // Recorded waveform for playback CRT.
         std::array<float, 64> capturedWaveform{};
@@ -292,7 +333,6 @@ int main() {
 
         bool previousBearingPressed = false;
 
-        bool previousRemotePressed = false;
 
         double bearingSavedUntil = 0.0;
 
@@ -382,6 +422,155 @@ int main() {
             camera.update(window, deltaTime);
 
 
+            // --------------------------------------------------
+            // Mission position-report controls
+            // --------------------------------------------------
+
+            bool gPressed = glfwGetKey(window, GLFW_KEY_G) == GLFW_PRESS;
+
+            if (gPressed && !previousGPressed) {
+                if (gridReport.isOpen()) {
+                    gridReport.toggle(currentTime);
+                }
+                else if (camera.isFocusedOn(FocusTarget::Map)) {
+
+                    gridReport.toggle(currentTime);
+
+                    lastGridOpenedAt = currentTime;
+
+                    mapDrawing.endStroke();
+                    pencilStrokeActive = false;
+                    rulerStrokeActive = false;
+                    pencilMode = false;
+
+                    if (selectedTool != nullptr) {
+                        selectedTool->stopDrag();
+                    }
+                }
+            }
+
+            previousGPressed = gPressed;
+
+            if (gridReport.isOpen() && !camera.isFocusedOn(FocusTarget::Map)) {
+
+                gridReport.toggle(currentTime);
+            }
+
+            for (int digit = 0; digit <= 9; ++digit) {
+                bool pressed =
+                    glfwGetKey(window, GLFW_KEY_0 + digit) == GLFW_PRESS ||
+                    glfwGetKey(window, GLFW_KEY_KP_0 + digit) == GLFW_PRESS;
+
+                if (gridReport.isOpen() && pressed && !previousGridDigits[digit]) {
+
+                    gridReport.enterDigit(digit);
+                }
+
+                previousGridDigits[digit] = pressed;
+            }
+
+            bool gridBackspace = glfwGetKey(window, GLFW_KEY_BACKSPACE) == GLFW_PRESS;
+
+            if (gridReport.isOpen() && gridBackspace && !previousGridBackspace) {
+
+                gridReport.backspace();
+            }
+
+            previousGridBackspace = gridBackspace;
+
+
+            bool gridSubmit =
+                glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS ||
+                glfwGetKey(window, GLFW_KEY_KP_ENTER) == GLFW_PRESS;
+
+            if (gridReport.isOpen() && gridSubmit && !previousSubmitPressed) {
+
+                GridReportResult result = gridReport.submit(directionFinder.getCaptures());
+
+                IncomingCommunication reply;
+
+                reply.sender = "HQ-04";
+                reply.frequencyKHz = 6532;
+
+                switch (result) {
+
+                case GridReportResult::Incomplete:
+                    reply.text =
+                        "INVALID REPORT FORMAT. "
+                        "SIX GRID DIGITS REQUIRED.";
+                    break;
+
+                case GridReportResult::MissingLocal:
+                    reply.text =
+                        "REPORT REJECTED. "
+                        "RP-01 BEARING NOT RECORDED.";
+                    break;
+
+                case GridReportResult::MissingRemote:
+                    reply.text =
+                        "REPORT REJECTED. "
+                        "RP-02 SUPPORTING BEARING REQUIRED.";
+                    break;
+
+                case GridReportResult::Rejected:
+                    reply.text =
+                        "POSITION NOT CONFIRMED. "
+                        "RECHECK YOUR BEARING PLOTS AND RESUBMIT.";
+                    break;
+
+                case GridReportResult::Accepted:
+                    reply.text =
+                        "COORDINATES CONFIRMED. "
+                        "TRANSMITTER SOURCE LOCATED. "
+                        "MISSION 01 COMPLETE.";
+                    break;
+
+                case GridReportResult::AlreadyCompleted:
+                    reply.text = 
+                        "MISSION 01 ALREADY COMPLETE. "
+                        "FURTHER REPORT NOT REQUIRED.";
+                    break;
+                }
+
+                communicationsDisplay.receive(
+                    reply,
+                    currentTime
+                );
+
+                radioAudio.playIncomingMessage();
+
+                gridReport.onHeadquartersReply(
+                    currentTime,
+                    result == GridReportResult::Accepted
+                );
+
+                std::cout << "HEADQUARTERS: " << reply.text << '\n';
+            }
+
+            previousSubmitPressed = gridSubmit;
+
+
+            bool gridSheetBlocking = gridReport.isOpen() /* || gridReport.visibility(currentTime) > 0.001f*/;
+
+
+
+            bool iPressed = glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS;
+            bool commaPressed = glfwGetKey(window, GLFW_KEY_COMMA) == GLFW_PRESS;
+            bool periodPressed = glfwGetKey(window, GLFW_KEY_PERIOD) == GLFW_PRESS;
+
+            if (iPressed && !previousI) {
+                communicationsDisplay.toggleLog(currentTime);
+            }
+
+            if (commaPressed && !previousComma) communicationsDisplay.olderPage();
+            if (periodPressed && !previousPeriod) communicationsDisplay.newerPage();
+
+            previousI = iPressed;
+            previousComma = commaPressed;
+            previousPeriod = periodPressed;
+
+
+
             bool bearingButtonRequested = false;
 
 
@@ -409,18 +598,22 @@ int main() {
                 bool toolBusy = (leftPressed && (pencilStrokeActive || toolDragging)) || toolRotating;
 
                 // Close bearing notebook.
-                if (notebookOpen) {
+                if (gridReport.isOpen() && (!notebookOpen || lastGridOpenedAt >= lastNotebookOpenedAt)) {
+
+                    gridReport.toggle(currentTime);
+
+                    std::cout << "Position report closed.\n";
+                }
+                else if (notebookOpen) {
+
                     notebookOpen = false;
+
+                    notebookSlide.setOpen(false, currentTime);
 
                     std::cout << "Bearing notebook closed.\n";
                 }
-
                 // Deselect active plotting instrument.
-                else if (
-                    camera.isFocusedOn(FocusTarget::Map) &&
-                    (pencilMode || selectedTool != nullptr)
-                    ) {
-                    // Do not interrupt in-use instrument.
+                else if (camera.isFocusedOn(FocusTarget::Map) && (pencilMode || selectedTool != nullptr)) {
                     if (!toolBusy) {
                         if (pencilStrokeActive) {
                             mapDrawing.endStroke();
@@ -472,7 +665,7 @@ int main() {
             for (std::size_t i = 0; i < viewKeys.size(); ++i) {
                 bool pressed = glfwGetKey(window, viewKeys[i]) == GLFW_PRESS;
 
-                if (pressed && !previousViewKeys[i] && !notebookOpen) {
+                if (pressed && !previousViewKeys[i] && !notebookOpen && !gridSheetBlocking) {
                     auto centre = room.objectCentre(viewObjects[i]);
 
                     if (centre) {
@@ -503,7 +696,11 @@ int main() {
                 if (lPressed && !previousLPressed) {
                     notebookOpen = !notebookOpen;
 
+                    notebookSlide.setOpen(notebookOpen, currentTime);
+
                     if (notebookOpen) {
+                        lastNotebookOpenedAt = currentTime;
+
                         mapDrawing.endStroke();
                         pencilStrokeActive = false;
                         rulerStrokeActive = false;
@@ -549,7 +746,11 @@ int main() {
                 }
             }
             else {
-                notebookOpen = false;
+                if (notebookOpen) {
+                    notebookOpen = false;
+
+                    notebookSlide.setOpen(false, currentTime);
+                }
             }
 
             previousLPressed = lPressed;
@@ -572,7 +773,7 @@ int main() {
 
             bool clearPressed = controlPressed && glfwGetKey(window, GLFW_KEY_BACKSPACE) == GLFW_PRESS;
 
-            if (camera.isFocusedOn(FocusTarget::Map)) {
+            if (camera.isFocusedOn(FocusTarget::Map) && !gridSheetBlocking) {
                 // P toggles moving pencil and drawing.
                 if (pPressed && !previousPPressed && !notebookOpen) {
                     pencilMode = !pencilMode;
@@ -641,7 +842,7 @@ int main() {
 
             bool pageDownPressed = glfwGetKey(window, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS;
 
-            if (camera.isFocusedOn(FocusTarget::Map)) {
+            if (camera.isFocusedOn(FocusTarget::Map) && !gridSheetBlocking) {
                 // Exact 90-degree rotation for ruler only.
                 if (selectedTool != nullptr) {
                     if (pageUpPressed && !previousPageUpPressed) {
@@ -866,6 +1067,7 @@ int main() {
                     !previousCentrePressed &&
                     camera.isFocusedOn(FocusTarget::Map) &&
                     !notebookOpen &&
+                    !gridSheetBlocking &&
                     !pencilMode &&
                     selectedTool == &protractorTool &&
                     !protractorTool.isDragging()) {
@@ -905,7 +1107,7 @@ int main() {
                 // Detect new left mouse click.
                 bool mouseLeftPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
-                if (mouseLeftPressed && !previousMouseLeftPressed && !notebookOpen) {
+                if (mouseLeftPressed && !previousMouseLeftPressed && !notebookOpen && notebookSlide.visibility(currentTime) <= 0.001f && !gridSheetBlocking) {
 
                     double mouseX = 0.0;
                     double mouseY = 0.0;
@@ -1685,21 +1887,17 @@ int main() {
 
                         if (capture) {
 
+                            missionCommunications.onLocalBearingCaptured(*capture);
+
                             notebookPage = 0;
 
                             bearingNotebook.update(directionFinder.getCaptures(), notebookPage);
 
                             std::cout
-                                << "Bearing captured: "
-                                << std::fixed << std::setprecision(1)
-                                << capture->bearingDegrees
-                                << " degrees clockwise from north.\n"
-                                << "Transmission: "
-                                << capture->transmissionFrequencyKHz
-                                << " kHz\n"
-                                << "Estimated uncertainty: +/- "
-                                << capture->uncertaintyDegrees
-                                << " degrees\n";
+                                << "Bearing captured: " << std::fixed << std::setprecision(1)
+                                << capture->bearingDegrees << " degrees clockwise from north.\n"
+                                << "Transmission: " << capture->transmissionFrequencyKHz << " kHz\n"
+                                << "Estimated uncertainty: +/- " << capture->uncertaintyDegrees << " degrees\n\n";
                         }
                     }
                     else {
@@ -1709,53 +1907,49 @@ int main() {
 
                 previousBearingPressed = bearingPressed;
 
+
+
                 // --------------------------------------------------
                 // Request remote direction-finding reports
+                // Temp controls: H = RP-02, J = RP-03
                 // --------------------------------------------------
 
-                bool remotePressed =
-                    glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
+                auto incomingMessage = missionCommunications.update(deltaTime, remoteBearingSystem);
 
-                if (remotePressed && !previousRemotePressed) {
-                    if (directionFinder.requestRemoteBearings()) {
-                        // Refresh the notebook with the new readings.
-                        notebookPage = 0;
+                if (incomingMessage) {
+                    if (incomingMessage->bearing) {
 
-                        bearingNotebook.update(
-                            directionFinder.getCaptures(),
-                            notebookPage
-                        );
+                        if (directionFinder.addRemoteBearing(
+                            *incomingMessage->bearing
+                        )) {
 
-                        std::cout
-                            << "Remote bearings received from "
-                            << "RP-02 and RP-03.\n";
-
-                        const auto& captures = directionFinder.getCaptures();
-
-                        for (const BearingCapture& capture : captures) {
-                            if (capture.transmissionFrequencyKHz ==
-                                directionFinder.getReading().transmissionFrequencyKHz &&
-                                capture.postNumber != 1) {
-
-                                std::cout
-                                    << "RP-0" << capture.postNumber
-                                    << " | E " << std::fixed
-                                    << std::setprecision(1) << capture.observerEast
-                                    << " N " << capture.observerNorth
-                                    << " | Bearing " << capture.bearingDegrees
-                                    << " degrees\n";
+                            if (!notebookOpen) {
+                                notebookPage = 0;
                             }
+
+                            bearingNotebook.update(
+                                directionFinder.getCaptures(),
+                                notebookPage
+                            );
                         }
                     }
-                    else {
-                        std::cout
-                            << "Remote readings unavailable. "
-                            << "Capture a stable local bearing first, "
-                            << "or reports have already been received.\n";
-                    }
+
+                    communicationsDisplay.receive(*incomingMessage, currentTime);
+
+                    radioAudio.playIncomingMessage();
+
+                    std::cout << "Incoming: " << incomingMessage->sender << " | " << incomingMessage->text << '\n';
                 }
 
-                previousRemotePressed = remotePressed;
+
+
+
+
+
+
+				// --------------------------------------------------
+                // Recording
+                // --------------------------------------------------
 
                 // Once recording finishes, obtain waveform.
                 if (!waveformReady && radioAudio.captureFinished() && interception.getState() != InterceptionState::Recording) {
@@ -1946,15 +2140,53 @@ int main() {
                 rulerTool.draw(shader);
                 protractorTool.draw(shader);
                 pencilTool.draw(shader);
+                 
+                const float notebookVisibility = notebookSlide.visibility(currentTime);
 
-                if (notebookOpen && camera.isFocusedOn(FocusTarget::Map)) {
+                if (notebookVisibility > 0.001f) {
+
+                    GLint originalViewport[4] = {};
+
+                    glGetIntegerv(GL_VIEWPORT, originalViewport);
+
+                    const float hiddenFraction = 1.0f - notebookVisibility;
+
+                    const int slidePixels = static_cast<int>(
+                        std::round(
+                            hiddenFraction *
+                            static_cast<float>(originalViewport[2])
+                        )
+                    );
+
+                    glViewport(
+                        originalViewport[0] + slidePixels,
+                        originalViewport[1],
+                        originalViewport[2],
+                        originalViewport[3]
+                    );
 
                     bearingNotebook.draw(notebookShader);
+
+                    glViewport(
+                        originalViewport[0],
+                        originalViewport[1],
+                        originalViewport[2],
+                        originalViewport[3]
+                    );
                 }
+
+                communicationsDisplay.draw(
+                    communicationsShader,
+                    width,
+                    height,
+                    currentTime,
+                    &gridReport
+                );
+
 
                 glfwSwapBuffers(window);
 
-            }
+            }   
 
             glfwPollEvents();
         }

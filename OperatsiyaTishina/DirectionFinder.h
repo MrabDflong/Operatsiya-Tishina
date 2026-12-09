@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Signal.h"
+#include "BearingMeasurement.h"
 
 #include <optional>
 #include <vector>
@@ -47,7 +48,7 @@ public:
     // Save bearing when reception is stable.
     bool captureBearing();
 
-    bool requestRemoteBearings();
+    bool addRemoteBearing(const BearingCapture& report);
 
     const std::optional<BearingCapture>& getLastCapture() const;
 
@@ -62,6 +63,9 @@ private:
 
     float stableReceptionSeconds = 0.0f;
 
-    static constexpr float requiredConfidence = 0.85f;
-    static constexpr float requiredStableSeconds = 1.5f;
+    int trackedTransmissionFrequencyKHz = 0;
+
+    static constexpr float requiredConfidence = BearingMeasurement::minimumUsableQuality;
+
+    static constexpr float requiredStableSeconds = 1.0f;
 };

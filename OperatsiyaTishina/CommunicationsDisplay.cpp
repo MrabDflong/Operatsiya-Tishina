@@ -1,0 +1,652 @@
+#include "CommunicationsDisplay.h"
+#include "MissionGridReport.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+    struct Vertex {
+        float x, y, r, g, b, a;
+    };
+
+    struct Colour {
+        float r, g, b, a;
+    };
+
+    constexpr Colour panel{ 0.882f, 0.812f, 0.647f, 1.0f };
+    constexpr Colour panelEdge{ 0.49f, 0.43f, 0.32f, 1.0f };
+
+
+    constexpr Colour textBright{ 0.13f, 0.15f, 0.13f, 1.0f };
+    constexpr Colour textMuted{ 0.32f, 0.32f, 0.27f, 1.0f };
+
+    constexpr Colour warning{ 0.43f, 0.25f, 0.18f, 1.0f };
+
+    constexpr Colour paperShadow{ 0.0f, 0.0f, 0.0f, 0.45f };
+    constexpr Colour paperRule{ 0.69f, 0.64f, 0.51f, 1.0f };
+
+    constexpr std::size_t messagesPerPage = 3;
+
+    using Glyph = std::array<unsigned char, 7>;
+
+    Glyph glyph(char c) {
+        switch (c) {
+        case 'A': return {14,17,17,31,17,17,17};
+        case 'B': return {30,17,17,30,17,17,30};
+        case 'C': return {14,17,16,16,16,17,14};
+        case 'D': return {30,17,17,17,17,17,30};
+        case 'E': return {31,16,16,30,16,16,31};
+        case 'F': return {31,16,16,30,16,16,16};
+        case 'G': return {14,17,16,23,17,17,14};
+        case 'H': return {17,17,17,31,17,17,17};
+        case 'I': return {31,4,4,4,4,4,31};
+        case 'J': return {7,2,2,2,18,18,12};
+        case 'K': return {17,18,20,24,20,18,17};
+        case 'L': return {16,16,16,16,16,16,31};
+        case 'M': return {17,27,21,21,17,17,17};
+        case 'N': return {17,25,21,19,17,17,17};
+        case 'O': return {14,17,17,17,17,17,14};
+        case 'P': return {30,17,17,30,16,16,16};
+        case 'Q': return {14,17,17,17,21,18,13};
+        case 'R': return {30,17,17,30,20,18,17};
+        case 'S': return {15,16,16,14,1,1,30};
+        case 'T': return {31,4,4,4,4,4,4};
+        case 'U': return {17,17,17,17,17,17,14};
+        case 'V': return {17,17,17,17,17,10,4};
+        case 'W': return {17,17,17,21,21,21,10};
+        case 'X': return {17,17,10,4,10,17,17};
+        case 'Y': return {17,17,10,4,4,4,4};
+        case 'Z': return {31,1,2,4,8,16,31};
+        case '0': return {14,17,19,21,25,17,14};
+        case '1': return {4,12,4,4,4,4,14};
+        case '2': return {14,17,1,2,4,8,31};
+        case '3': return {30,1,1,14,1,1,30};
+        case '4': return {2,6,10,18,31,2,2};
+        case '5': return {31,16,16,30,1,1,30};
+        case '6': return {14,16,16,30,17,17,14};
+        case '7': return {31,1,2,4,8,8,8};
+        case '8': return {14,17,17,14,17,17,14};
+        case '9': return {14,17,17,15,1,1,14};
+        case ':': return {0,4,4,0,4,4,0};
+        case '.': return {0,0,0,0,0,12,12};
+        case ',': return {0,0,0,0,4,4,8};
+        case '-': return {0,0,0,31,0,0,0};
+        case '+': return {0,4,4,31,4,4,0};
+        case '/': return {1,2,2,4,8,8,16};
+        case '[': return {14,8,8,8,8,8,14};
+        case ']': return {14,2,2,2,2,2,14};
+        case '=': return {0,31,0,31,0,0,0};
+        case '!': return {4,4,4,4,4,0,4};
+        case '?': return {14,17,1,2,4,0,4};
+        case '(': return {2,4,8,8,8,4,2};
+        case ')': return {8,4,2,2,2,4,8};
+        case ' ': return {0,0,0,0,0,0,0};
+        default: return {31,17,1,6,4,0,4};
+        }
+    }
+
+    void rectangle(std::vector<Vertex>& out, float x, float y, float w, float h, Colour colour, int width, int height) {
+        if (w <= 0 || h <= 0) return;
+        auto ndcX = [width](float v) { return 2.0f * v / width - 1.0f; };
+        auto ndcY = [height](float v) { return 1.0f - 2.0f * v / height; };
+        const float l = ndcX(x), r = ndcX(x + w);
+        const float t = ndcY(y), b = ndcY(y + h);
+        const Vertex a{l,t,colour.r,colour.g,colour.b,colour.a};
+        const Vertex c{r,b,colour.r,colour.g,colour.b,colour.a};
+        const Vertex v1{r,t,colour.r,colour.g,colour.b,colour.a};
+        const Vertex v2{l,b,colour.r,colour.g,colour.b,colour.a};
+        out.insert(out.end(), {a,v1,c,a,c,v2});
+    }
+
+    void letters(std::vector<Vertex>& out, std::string text, float x, float y, float scale, Colour colour, int width, int height) {
+        float cx = x;
+        for (unsigned char raw : text) {
+            char c = static_cast<char>(std::toupper(raw));
+            auto rows = glyph(c);
+            for (int row = 0; row < 7; ++row) {
+                for (int column = 0; column < 5; ++column) {
+                    if ((rows[row] >> (4 - column)) & 1) {
+                        rectangle(out, cx + column * scale, y + row * scale, scale, scale, colour, width, height);
+                    }
+                }
+            }
+            cx += 6 * scale;
+        }
+    }
+
+    // Wrap on words and hard-limit unusually long tokens.
+    std::vector<std::string> wrap(const std::string& text, std::size_t columns) {
+        std::istringstream words(text);
+        std::vector<std::string> lines;
+        std::string line, word;
+        while (words >> word) {
+            while (word.size() > columns) {
+                if (!line.empty()) { lines.push_back(line); line.clear(); }
+                lines.push_back(word.substr(0, columns));
+                word.erase(0, columns);
+            }
+            if (!line.empty() && line.size() + 1 + word.size() > columns) {
+                lines.push_back(line);
+                line.clear();
+            }
+            if (!word.empty()) {
+                if (!line.empty()) line += ' ';
+                line += word;
+            }
+        }
+        if (!line.empty()) lines.push_back(line);
+        return lines;
+    }
+
+    void frame(std::vector<Vertex>& out, float x, float y, float w, float h, int width, int height) {
+
+        rectangle(out, x + 7, y + 8, w, h, paperShadow, width, height);
+
+        rectangle(out, x, y, w, h, panel, width, height);
+
+        rectangle(out, x, y, w, 2, panelEdge, width, height);
+        rectangle(out, x, y + h - 2, w, 2, panelEdge, width, height);
+        rectangle(out, x, y, 2, h, panelEdge, width, height);
+        rectangle(out, x + w - 2, y, 2, h, panelEdge, width, height);
+
+        rectangle(out, x + 25, y + 3, 1, h - 6, paperRule, width, height);
+
+        for (float holeY = y + 17; holeY < y + h - 15; holeY += 25) {
+
+            rectangle(out, x + 12, holeY, 5, 5, panelEdge, width, height);
+        }
+    }
+}
+
+CommunicationsDisplay::CommunicationsDisplay() {
+    glGenVertexArrays(1, &vao);
+    glGenBuffers(1, &vbo);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(2 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+CommunicationsDisplay::~CommunicationsDisplay() {
+    glDeleteBuffers(1, &vbo);
+    glDeleteVertexArrays(1, &vao);
+}
+
+void CommunicationsDisplay::receive(const IncomingCommunication& message, double now) {
+    Entry entry;
+    entry.sender = message.sender;
+    entry.description = message.text;
+    entry.headline = message.sender == "HQ-04" ? "POSITION REPORT" : "FREQUENCY " + std::to_string(message.frequencyKHz) + " KHZ";
+
+    if (message.bearing) {
+        std::ostringstream value;
+        value << std::fixed << std::setprecision(1)
+              << "BEARING " << message.bearing->bearingDegrees
+              << " +/- " << message.bearing->uncertaintyDegrees
+              << " DEG";
+        entry.bearingText = value.str();
+    }
+    else if (message.sender == "HQ-04") {
+        entry.bearingText = "HEADQUARTERS RESPONSE";
+    }
+    else {
+        entry.bearingText = "BEARING UNAVAILABLE";
+    }
+
+    messages.push_back(std::move(entry));
+    if (messages.size() > 32) {
+        messages.pop_front();
+        if (lastReadCount > 0) --lastReadCount;
+    }
+    latestArrival = now;
+    logPage = 0;
+    if (logOpen) lastReadCount = messages.size();
+}
+
+void CommunicationsDisplay::toggleLog(double now) {
+    logOpen = !logOpen;
+
+    logSlide.setOpen(logOpen, now);
+
+    if (logOpen) {
+        lastReadCount = messages.size();
+        logPage = 0;
+    }
+}
+
+void CommunicationsDisplay::olderPage() {
+    if (logOpen && (logPage + 1) * messagesPerPage < messages.size()) {
+        ++logPage;
+    }
+}
+
+void CommunicationsDisplay::newerPage() {
+    if (logOpen && logPage > 0) {
+        --logPage;
+    }
+}
+
+void CommunicationsDisplay::draw(const Shader& shader, int width, int height, double now, const MissionGridReport* gridReport) const {
+    if (width < 120 || height < 100) return;
+    std::vector<Vertex> mesh;
+    mesh.reserve(20000);
+    const float scale = (width < 900) ? 1.5f : 2.0f;
+    const float line = scale * 10;
+
+    const float margin = 22.0f;
+
+    // Paper slide.
+    const float logVisibility = logSlide.visibility(now);
+
+
+    if (logOpen || logVisibility > 0.001f) {
+        float w = std::min(
+            static_cast<float>(width) - 2.0f * margin,
+            600.0f
+        );
+
+        float h = std::min(
+            static_cast<float>(height) - 2.0f * margin,
+            585.0f
+        );
+
+        float x = -w - 12.0f + (w + margin + 12.0f) * logVisibility;
+
+        float y = margin;
+
+        frame(mesh, x, y, w, h, width, height);
+
+        letters(
+            mesh,
+            "SECTOR 04 / TELEPRINTER",
+            x + 38, y + 17,
+            scale, textMuted, width, height
+        );
+
+        letters(
+            mesh,
+            "INCOMING COMMUNICATIONS",
+            x + 38, y + 38,
+            scale, textBright, width, height
+        );
+
+        rectangle(
+            mesh,
+            x + 38, y + 65,
+            w - 62, 1,
+            panelEdge, width, height
+        );
+
+        const std::size_t first = logPage * messagesPerPage;
+
+        const std::size_t count = first < messages.size() ? std::min(messagesPerPage, messages.size() - first) : 0;
+
+        const float top = y + 83.0f;
+        const float footer = y + h - 44.0f;
+
+        const float step = (footer - top) / static_cast<float>(messagesPerPage);
+
+        const std::size_t maxDescriptionLines = step >= 119.0f ? 3 : 2;
+
+        const std::size_t columns = static_cast<std::size_t>(
+                std::max(
+                    8.0f,
+                    (w - 76.0f) / (6.0f * scale)
+                )
+            );
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const Entry& entry =
+                messages[
+                    messages.size() - 1 - first - i
+                ];
+
+            float yy = top + static_cast<float>(i) * step;
+
+            letters(
+                mesh,
+                entry.sender + "   " + entry.headline,
+                x + 38, yy,
+                scale, warning, width, height
+            );
+
+            letters(
+                mesh,
+                entry.bearingText,
+                x + 38, yy + line,
+                scale, textBright, width, height
+            );
+
+            const auto wrapped = wrap(entry.description, columns);
+
+            for (std::size_t j = 0; j < std::min(maxDescriptionLines, wrapped.size()); ++j) {
+
+                letters(
+                    mesh,
+                    wrapped[j],
+                    x + 38,
+                    yy + (2 + j) * line,
+                    scale, textMuted, width, height
+                );
+            }
+
+
+            if (i + 1 < count) {
+                rectangle(
+                    mesh,
+                    x + 38,
+                    yy + step - 11.0f,
+                    w - 65,
+                    1,
+                    paperRule,
+                    width,
+                    height
+                );
+            }
+        }
+
+
+        rectangle(
+            mesh,
+            x + 38, y + h - 41,
+            w - 65, 1,
+            panelEdge, width, height
+        );
+
+        letters(
+            mesh,
+            "[I] CLOSE  [,] OLDER  [.] NEWER",
+            x + 38,
+            y + h - 28,
+            scale * 0.80f,
+            textMuted, width, height
+        );
+
+        // Current history page.
+        const std::size_t pages = (messages.size() + messagesPerPage - 1) / messagesPerPage;
+
+        letters(
+            mesh,
+            "PAGE " + std::to_string(logPage + 1) +
+            "/" + std::to_string(
+                std::max<std::size_t>(1, pages)
+            ),
+            x + w - 125,
+            y + h - 28,
+            scale * 0.80f,
+            textMuted, width, height
+        );
+    }
+    else if (!messages.empty() && now - latestArrival < 10.0) {
+
+        const Entry& entry = messages.back();
+
+        float w = std::min(
+            static_cast<float>(width) - 2.0f * margin,
+            560.0f
+        );
+
+        float h = 220.0f;
+
+        const double age = now - latestArrival;
+
+        float incomingVisibility = std::min(
+            PageSlide::ease(
+                static_cast<float>(age / PageSlide::duration)
+            ),
+            PageSlide::ease(
+                static_cast<float>(
+                    (10.0 - age) / PageSlide::duration
+                    )
+            )
+        );
+
+        float x = -w - 12.0f + (w + margin + 12.0f) * incomingVisibility;
+
+        float y = margin;
+
+        frame(mesh, x, y, w, h, width, height);
+
+        letters(
+            mesh,
+            "INCOMING / " + entry.sender,
+            x + 38, y + 17,
+            scale, warning, width, height
+        );
+
+        rectangle(
+            mesh,
+            x + 38, y + 44,
+            w - 62, 1,
+            panelEdge, width, height
+        );
+
+        letters(
+            mesh,
+            entry.headline,
+            x + 38, y + 59,
+            scale, textMuted, width, height
+        );
+
+        letters(
+            mesh,
+            entry.bearingText,
+            x + 38, y + 81,
+            scale, textBright, width, height
+        );
+
+        const std::size_t columns = static_cast<std::size_t>(std::max(8.0f, (w - 76.0f) / (6.0f * scale)));
+
+        const auto wrapped = wrap(entry.description, columns);
+
+        for (std::size_t i = 0; i < std::min<std::size_t>(3, wrapped.size()); ++i) {
+
+            letters(
+                mesh,
+                wrapped[i],
+                x + 38,
+                y + 110 + i * line,
+                scale, textMuted, width, height
+            );
+        }
+
+        rectangle(
+            mesh,
+            x + 38, y + h - 39,
+            w - 62, 1,
+            panelEdge, width, height
+        );
+
+        letters(
+            mesh,
+            "[I] MESSAGE LOG",
+            x + 38, y + h - 27,
+            scale * 0.85f,
+            textMuted, width, height
+        );
+    }
+
+
+    else if (!messages.empty()) {
+        float w = 305.0f;
+
+        float x = margin;
+        float y = margin;
+
+        frame(
+            mesh,
+            x, y,
+            w, 42.0f,
+            width, height
+        );
+
+        std::size_t unread = messages.size() - std::min(
+                messages.size(),
+                lastReadCount
+            );
+
+        letters(
+            mesh,
+            "COMMS [I]  UNREAD " +
+            std::to_string(unread),
+            x + 38,
+            y + 13,
+            1.5f,
+            textBright,
+            width,
+            height
+        );
+    }
+
+
+    // --------------------------------------------------
+    // Mission 01: paper position-report form
+    // --------------------------------------------------
+
+    if (gridReport != nullptr && gridReport->visibility(now) > 0.001f) {
+
+        float visibility = gridReport->visibility(now);
+
+        float w = std::min(
+            static_cast<float>(width) - 44.0f,
+            560.0f
+        );
+
+        float h = std::min(
+            static_cast<float>(height) - 44.0f,
+            310.0f
+        );
+
+        float x = (static_cast<float>(width) - w) * 0.5f;
+
+        float visibleY = (static_cast<float>(height) - h) * 0.5f;
+
+        float hiddenY = static_cast<float>(height) + 12.0f;
+
+        float y = hiddenY + (visibleY - hiddenY) * visibility;
+
+        frame(mesh, x, y, w, h, width, height);
+
+        letters(
+            mesh,
+            "SECTOR 04 / HEADQUARTERS",
+            x + 38, y + 19,
+            scale, textMuted, width, height
+        );
+
+        letters(
+            mesh,
+            "POSITION REPORT",
+            x + 38, y + 47,
+            scale, textBright, width, height
+        );
+
+        rectangle(
+            mesh,
+            x + 38, y + 75,
+            w - 66, 1,
+            panelEdge, width, height
+        );
+
+        letters(
+            mesh,
+            "TARGET FREQUENCY: 6532 KHZ",
+            x + 38, y + 93,
+            scale, textMuted, width, height
+        );
+
+        std::string entered = gridReport->digits();
+
+        // Display entry as two groups of three digits.
+        std::string east = entered.substr(0, std::min<std::size_t>(3, entered.size()));
+
+        std::string north = entered.size() > 3 ? entered.substr(3, 3) : "";
+
+        east.append(3 - east.size(), '-');
+        north.append(3 - north.size(), '-');
+
+        letters(
+            mesh,
+            "EASTING    NORTHING",
+            x + 38, y + 132,
+            scale, textMuted, width, height
+        );
+
+        letters(
+            mesh,
+            east + "        " + north,
+            x + 38, y + 156,
+            scale * 1.5f, textBright, width, height
+        );
+
+        letters(
+            mesh,
+            "SIX-FIGURE GRID REFERENCE",
+            x + 38, y + 192,
+            scale, textMuted, width, height
+        );
+
+        // Mission validation.
+        letters(
+            mesh,
+            gridReport->status(),
+            x + 38, y + 223,
+            scale, warning, width, height
+        );
+
+        rectangle(
+            mesh,
+            x + 38, y + h - 44,
+            w - 66, 1,
+            panelEdge, width, height
+        );
+
+        letters(
+            mesh,
+            "[G] CLOSE  [ENTER] SEND  [BACKSPACE] EDIT",
+            x + 38, y + h - 29,
+            scale * 0.75f,
+            textMuted, width, height
+        );
+    }
+
+
+
+    if (mesh.empty()) return;
+
+    GLboolean wasDepth = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean wasBlend = glIsEnabled(GL_BLEND);
+    GLint previousVAO = 0, previousBuffer = 0, previousProgram = 0;
+    GLint previousBlendSrc = 0, previousBlendDst = 0;
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVAO);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousBuffer);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &previousBlendSrc);
+    glGetIntegerv(GL_BLEND_DST_RGB, &previousBlendDst);
+
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    shader.use();
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.size() * sizeof(Vertex)), mesh.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(mesh.size()));
+
+    glBindVertexArray(static_cast<GLuint>(previousVAO));
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousBuffer));
+    glUseProgram(static_cast<GLuint>(previousProgram));
+    glBlendFunc(static_cast<GLenum>(previousBlendSrc), static_cast<GLenum>(previousBlendDst));
+    if (!wasDepth) glDisable(GL_DEPTH_TEST); else glEnable(GL_DEPTH_TEST);
+    if (!wasBlend) glDisable(GL_BLEND);
+}

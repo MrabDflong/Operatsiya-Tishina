@@ -22,42 +22,46 @@ void DirectionFinder::update(const SignalReading& signal, float deltaTime, float
     const MapGrid::Transmitter* selected = MapGrid::findTransmitter(signal.transmissionFrequencyKHz);
 
 
-    if (selected == nullptr ||
-        signal.strength < 0.10f ||
-        signal.fineLock <= 0.0f) {
+    if (selected == nullptr || signal.strength < 0.10f || signal.fineLock <= 0.0f) {
 
         currentReading = BearingReading{};
         stableReceptionSeconds = 0.0f;
+        trackedTransmissionFrequencyKHz = 0;
+
         return;
     }
 
+
+    if (trackedTransmissionFrequencyKHz != selected->frequencyKHz) {
+        trackedTransmissionFrequencyKHz = selected->frequencyKHz;
+
+        stableReceptionSeconds = 0.0f;
+    }
+
+
     const MapGrid::Position& observer = MapGrid::listeningPosts[0].position;
 
-    float trueBearing = MapGrid::bearingDegrees(
-        observer,
-        selected->position
-    );
+    float trueBearing = MapGrid::bearingDegrees(observer, selected->position);
 
-    // Bearing confidence.
+    // Bearing confidence
     float confidence = std::clamp(
         signal.usableQuality,
         0.0f,
         1.0f
     );
 
-    // Very clean signal approaches two degrees uncertainty.
-    float uncertainty = 2.0f + (1.0f - confidence) * 35.0f;
+
+    // Bearing measurement uncertainty
+
+    float uncertainty = BearingMeasurement::uncertaintyDegrees(confidence);
 
     // Simulated measurement instability.
     float drift =
-        uncertainty * (0.45f * std::sin(elapsedTime * 2.3f + 
-            selected->frequencyKHz * 0.013f) + 0.18f * std::sin(elapsedTime * 6.1f +
-            selected->frequencyKHz * 0.021f)
+        uncertainty * (
+            0.40f * std::sin(elapsedTime * 0.85f + selected->frequencyKHz * 0.013f) +
+            0.18f * std::sin(elapsedTime * 2.10f + selected->frequencyKHz * 0.021f)
         );
 
-    if (confidence >= requiredConfidence) {
-        drift *= 0.05f;
-    }
 
     currentReading.hasSignal = true;
 
@@ -124,83 +128,54 @@ bool DirectionFinder::captureBearing() {
 }
 
 
-bool DirectionFinder::requestRemoteBearings() {
-    // User has to capture a bearing first.
-    if (!lastCapture ||
-        !currentReading.hasSignal ||
-        !currentReading.stable) {
-        return false;
-    }
 
-    int frequencyKHz = currentReading.transmissionFrequencyKHz;
-
-
-    if (lastCapture->transmissionFrequencyKHz != frequencyKHz) {
-        return false;
-    }
-
-    const MapGrid::Transmitter* transmitter = MapGrid::findTransmitter(frequencyKHz);
-
-    if (transmitter == nullptr) {
-        return false;
-    }
-
-    bool addedAny = false;
-
-    for (std::size_t i = 1;
-        i < MapGrid::listeningPosts.size();
-        ++i) {
-
-        const MapGrid::ListeningPost& post =
-            MapGrid::listeningPosts[i];
-
-        bool alreadyReceived = std::any_of(
-            captures.begin(),
-            captures.end(),
-            [&](const BearingCapture& saved) {
-                return
-                    saved.transmissionFrequencyKHz == frequencyKHz &&
-                    saved.postNumber == post.number;
-            }
-        );
-
-        if (alreadyReceived) {
-            continue;
+bool DirectionFinder::addRemoteBearing(const BearingCapture& report) {
+    // Only registered remote posts may submit reports.
+    bool recognisedPost = std::any_of(MapGrid::listeningPosts.begin(), MapGrid::listeningPosts.end(),
+        [&](const MapGrid::ListeningPost& post) {
+            return post.number == report.postNumber && post.number != 1;
         }
+    );
 
-        BearingCapture capture;
-
-        capture.transmissionFrequencyKHz = frequencyKHz;
-        capture.postNumber = post.number;
-
-        capture.observerEast = post.position.east;
-        capture.observerNorth = post.position.north;
-
-        capture.bearingDegrees = MapGrid::bearingDegrees(post.position,transmitter->position);
-
-        capture.uncertaintyDegrees = 2.0f;
-
-        captures.push_back(capture);
-        addedAny = true;
+    if (!recognisedPost) {
+        return false;
     }
+
+    if (MapGrid::findTransmitter(report.transmissionFrequencyKHz) == nullptr) {
+        return false;
+    }
+
+
+    bool alreadyReceived = std::any_of(captures.begin(), captures.end(),
+        [&](const BearingCapture& saved) {
+            return
+                saved.transmissionFrequencyKHz ==
+                report.transmissionFrequencyKHz &&
+                saved.postNumber == report.postNumber;
+        }
+    );
+
+    if (alreadyReceived) {
+        return false;
+    }
+
+    captures.push_back(report);
 
     constexpr std::size_t maximumCaptures = 64;
 
-    while (captures.size() > maximumCaptures) {
+    if (captures.size() > maximumCaptures) {
         captures.erase(captures.begin());
     }
 
-    return addedAny;
+    return true;
 }
 
 
 
-const std::optional<BearingCapture>&
-DirectionFinder::getLastCapture() const {
+const std::optional<BearingCapture>& DirectionFinder::getLastCapture() const {
     return lastCapture;
 }
 
-const std::vector<BearingCapture>&
-DirectionFinder::getCaptures() const {
+const std::vector<BearingCapture>& DirectionFinder::getCaptures() const {
     return captures;
 }
