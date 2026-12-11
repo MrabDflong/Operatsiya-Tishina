@@ -22,6 +22,8 @@
 #include "MissionGridReport.h"
 #include "MissionManager.h"
 #include "NarrativeController.h"
+#include "IntelligenceCapture.h"
+#include "DrawingCompass.h"
 
 
 #include <algorithm>
@@ -31,6 +33,7 @@
 #include <iomanip>
 #include <stdexcept>
 #include <cstddef>
+#include <vector>
 
 
 // Correct locations:
@@ -97,6 +100,10 @@ int main() {
         Model protractor("../Assets/Models/Plotting_ProtractorBlack.glb");
 
         Model pencil("../Assets/Models/Draughting_Pencil.glb");
+
+        Model compass("../Assets/Models/Drawing_Compass.glb");
+
+        std::cout << "Compass drawable meshes: " << compass.meshCount() << '\n';
 
         std::cout << "Pencil drawable meshes: " << pencil.meshCount() << '\n';
 
@@ -209,11 +216,43 @@ int main() {
             -0.32f
         );
 
+        constexpr float compassScale = 1.45f;
+
+        DrawingCompass compassTool(
+            compass,
+            mapSurface,
+            compassScale,
+            0.16f,
+            -0.08f
+        );
+
+        compassTool.setOpeningDegrees(42.0f);
+        compassTool.setRotationRadians(0.0f);
 
         MapDrawing mapDrawing(mapSurface);
 
 
         PlottingTool* selectedTool = nullptr;
+
+        bool compassMode = false;
+        bool previousCompassPressed = false;
+
+        enum class CompassDrag {
+            None,
+            Move,
+            Draw
+        };
+
+        CompassDrag compassDrag = CompassDrag::None;
+
+        float compassGrabEast = 0.0f;
+        float compassGrabNorth = 0.0f;
+
+        float compassPreviousAngle = 0.0f;
+        float compassUnwrappedAngle = 0.0f;
+
+        float compassArcMinimum = 0.0f;
+        float compassArcMaximum = 0.0f;
 
 
         bool previousHomePressed = false;
@@ -283,10 +322,12 @@ int main() {
         MissionCommunications missionCommunications;
 
 
-        // Captured bearings displayed here.
+        // Captured measurements displayed here.
+        std::vector<IntelligenceCapture> intelligenceLog;
+
         BearingNotebook bearingNotebook;
 
-        bearingNotebook.update(directionFinder.getCaptures(), 0);
+        bearingNotebook.update(intelligenceLog, 0);
 
         // Notebook interface state.
         bool notebookOpen = false;
@@ -539,7 +580,7 @@ int main() {
 
             if (gridReport.isOpen() && gridSubmit && !previousSubmitPressed) {
 
-                GridReportResult result = gridReport.submit(directionFinder.getCaptures(), interception.isRecovered());
+                GridReportResult result = gridReport.submit(intelligenceLog, interception.isRecovered());
 
                 IncomingCommunication reply;
 
@@ -568,9 +609,8 @@ int main() {
 
                 case GridReportResult::MissingRemote:
                     reply.text =
-                        "REPORT REJECTED. " +
-                        listeningPostCallsign(gridReport.missingPostNumber()) +
-                        " SUPPORTING BEARING REQUIRED.";
+                        "REPORT REJECTED. "
+                        "AWAIT SUPPORTING INTELLIGENCE.";
                     break;
 
                 case GridReportResult::Rejected:
@@ -676,7 +716,14 @@ int main() {
 
                     std::cout << "Bearing notebook closed.\n";
                 }
-                // Deselect active plotting instrument.
+                else if (camera.isFocusedOn(FocusTarget::Map) && compassMode) {
+                    compassMode = false;
+                    compassDrag = CompassDrag::None;
+
+                    mapDrawing.cancelArcPreview();
+
+                    std::cout << "Drawing compass deselected.\n";
+                }
                 else if (camera.isFocusedOn(FocusTarget::Map) && (pencilMode || selectedTool != nullptr)) {
                     if (!toolBusy) {
                         if (pencilStrokeActive) {
@@ -696,7 +743,6 @@ int main() {
                     }
                 }
 
-                // Go back one camera view.
                 else {
                     // Right-click doesn't close game.
                     camera.goBack();
@@ -782,7 +828,7 @@ int main() {
                 }
 
                 if (notebookOpen) {
-                    const auto& captures = directionFinder.getCaptures();
+                    const auto& captures = intelligenceLog;
 
                     std::size_t maximumPage = captures.empty() ? 0 : (captures.size() - 1) / BearingNotebook::entriesPerPage;
 
@@ -836,6 +882,67 @@ int main() {
             bool undoPressed = controlPressed && glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS;
 
             bool clearPressed = controlPressed && glfwGetKey(window, GLFW_KEY_BACKSPACE) == GLFW_PRESS;
+
+
+            // --------------------------------------------------
+            // Drawing compass mode
+            // --------------------------------------------------
+
+            bool compassPressed = glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS;
+
+            bool canUseCompass =
+                camera.isFocusedOn(FocusTarget::Map) &&
+                !notebookOpen &&
+                !gridSheetBlocking;
+
+            if (canUseCompass && compassPressed && !previousCompassPressed && !pPressed) {
+
+                compassMode = !compassMode;
+
+                if (compassMode) {
+                    mapDrawing.endStroke();
+
+                    pencilStrokeActive = false;
+                    rulerStrokeActive = false;
+                    pencilMode = false;
+
+
+                    if (selectedTool != nullptr) {
+                        selectedTool->stopDrag();
+                        selectedTool = nullptr;
+                    }
+
+                    std::cout
+                        << "Compass mode enabled.\n"
+                        << "Left-drag: position needle.\n"
+                        << "Up/Down: adjust opening.\n"
+                        << "Q/E: rotate.\n"
+                        << "Shift+left-drag: draw arc.\n";
+                }
+                else {
+                    compassDrag = CompassDrag::None;
+                    mapDrawing.cancelArcPreview();
+
+                    std::cout << "Compass mode disabled.\n";
+                }
+            }
+
+            if (compassMode && (!canUseCompass || (pPressed && !previousPPressed))) {
+
+                compassMode = false;
+                compassDrag = CompassDrag::None;
+
+                mapDrawing.cancelArcPreview();
+            }
+
+            if (compassMode && ((undoPressed && !previousUndoPressed) || (clearPressed && !previousClearPressed))) {
+
+                compassDrag = CompassDrag::None;
+                mapDrawing.cancelArcPreview();
+            }
+
+            previousCompassPressed = compassPressed;
+
 
             if (camera.isFocusedOn(FocusTarget::Map) && !gridSheetBlocking) {
                 // P toggles moving pencil and drawing.
@@ -959,6 +1066,52 @@ int main() {
                     }
                 }
             }
+
+            // --------------------------------------------------
+            // Drawing compass keyboard controls
+            // --------------------------------------------------
+
+            if (compassMode && canUseCompass && compassDrag == CompassDrag::None) {
+
+                if (pageUpPressed && !previousPageUpPressed) {
+                    compassTool.rotateQuarterTurn(1);
+                }
+
+                if (pageDownPressed && !previousPageDownPressed) {
+                    compassTool.rotateQuarterTurn(-1);
+                }
+
+                bool fineAdjustment =
+                    glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                    glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+
+                const float frameTime = (std::min)(deltaTime, 0.05f);
+
+                const float openingSpeed = (fineAdjustment ? 8.0f : 45.0f) * frameTime;
+
+                const float rotationSpeed = (fineAdjustment ? 12.0f : 65.0f) * frameTime * pi / 180.0f;
+
+                if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS) {
+                    compassTool.setOpeningDegrees(compassTool.getOpeningDegrees() + openingSpeed);
+                }
+
+                if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) {
+                    compassTool.setOpeningDegrees(compassTool.getOpeningDegrees() - openingSpeed);
+                }
+
+                if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) {
+                    compassTool.setRotationRadians(compassTool.getRotationRadians() + rotationSpeed);
+                }
+
+                if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) {
+                    compassTool.setRotationRadians(compassTool.getRotationRadians() - rotationSpeed);
+                }
+
+                if (homePressed && !previousHomePressed) {
+                    compassTool.setRotationRadians(0.0f);
+                }
+            }
+
 
             previousHomePressed = homePressed;
 
@@ -1122,19 +1275,16 @@ int main() {
 
 
                 // --------------------------------------------------
-                // Place selected protractor's centre under mouse
+                // Position selected plotting instrument under mouse
                 // --------------------------------------------------
 
                 bool centrePressed = glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
 
-                if (centrePressed &&
-                    !previousCentrePressed &&
-                    camera.isFocusedOn(FocusTarget::Map) &&
-                    !notebookOpen &&
-                    !gridSheetBlocking &&
-                    !pencilMode &&
-                    selectedTool == &protractorTool &&
-                    !protractorTool.isDragging()) {
+                bool canPositionProtractor = selectedTool == &protractorTool && !protractorTool.isDragging();
+
+                bool canPositionCompass = compassMode && compassDrag == CompassDrag::None;
+
+                if (centrePressed && !previousCentrePressed && camera.isFocusedOn(FocusTarget::Map) && !notebookOpen && !gridSheetBlocking && !pencilMode && (canPositionProtractor || canPositionCompass)) {
 
                     double mouseX = 0.0;
                     double mouseY = 0.0;
@@ -1151,14 +1301,20 @@ int main() {
 
                         if (std::abs(hitEast) <= mapSurface.width * 0.5f && std::abs(hitNorth) <= mapSurface.height * 0.5f) {
 
-                            // The brass centre sight is at local (0, 0).
-                            protractorTool.placeLocalPointAt(
-                                hitOnMap,
-                                0.0f,
-                                0.0f
-                            );
+                            if (canPositionCompass) {
+                                compassTool.setNeedlePosition(hitEast, hitNorth);
 
-                            std::cout << "Protractor centre positioned.\n";
+                                std::cout << "Compass needle positioned.\n";
+                            }
+                            else {
+                                protractorTool.placeLocalPointAt(
+                                    hitOnMap,
+                                    0.0f,
+                                    0.0f
+                                );
+
+                                std::cout << "Protractor centre positioned.\n";
+                            }
                         }
                     }
                 }
@@ -1171,7 +1327,195 @@ int main() {
                 // Detect new left mouse click.
                 bool mouseLeftPressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
-                if (mouseLeftPressed && !previousMouseLeftPressed && !notebookOpen && notebookSlide.visibility(currentTime) <= 0.001f && !gridSheetBlocking) {
+
+                // --------------------------------------------------
+                // Drawing compass mouse interaction
+                // --------------------------------------------------
+
+                const bool compassHandledMouse = compassMode;
+
+                if (compassMode && camera.isFocusedOn(FocusTarget::Map) && !notebookOpen && notebookSlide.visibility(currentTime) <= 0.001f && !gridSheetBlocking) {
+
+                    double compassMouseX = 0.0;
+                    double compassMouseY = 0.0;
+
+                    glfwGetCursorPos(
+                        window,
+                        &compassMouseX,
+                        &compassMouseY
+                    );
+
+                    aiVector3D compassMapPoint;
+
+                    bool hitMapPlane = mapPointUnderMouse(
+                        compassMouseX,
+                        compassMouseY,
+                        compassMapPoint
+                    );
+
+                    bool shiftPressed =
+                        glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                        glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+
+                    if (!mouseLeftPressed) {
+                        if (compassDrag == CompassDrag::Draw) {
+                            if (mapDrawing.commitArcPreview()) {
+                                std::cout << "Compass arc drawn.\n";
+                            }
+                        }
+
+                        compassDrag = CompassDrag::None;
+                    }
+
+                    else if (!previousMouseLeftPressed && hitMapPlane) {
+                        aiVector3D offset = compassMapPoint - mapCentre;
+
+                        float hitEast = mapDot(offset, mapEast);
+                        float hitNorth = mapDot(offset, mapNorth);
+
+                        bool insidePaper =
+                            std::abs(hitEast) <= mapSurface.width * 0.5f &&
+                            std::abs(hitNorth) <= mapSurface.height * 0.5f;
+
+                        if (insidePaper) {
+                            if (shiftPressed) {
+                                aiVector3D needleOffset = compassMapPoint - compassTool.getNeedlePosition();
+
+                                float deltaEast = mapDot(needleOffset, mapEast);
+
+                                float deltaNorth = mapDot(needleOffset, mapNorth);
+
+                                if (std::hypot(deltaEast, deltaNorth) > 0.01f) {
+                                    float angle = std::atan2(deltaNorth, deltaEast);
+
+                                    compassPreviousAngle = angle;
+
+                                    compassUnwrappedAngle = compassTool.getRotationRadians();
+
+                                    compassArcMinimum = compassUnwrappedAngle;
+                                    compassArcMaximum = compassUnwrappedAngle;
+
+                                    mapDrawing.cancelArcPreview();
+
+                                    compassDrag = CompassDrag::Draw;
+                                }
+                            }
+                            else {
+                                int windowWidth = 0;
+                                int windowHeight = 0;
+
+                                glfwGetWindowSize(
+                                    window,
+                                    &windowWidth,
+                                    &windowHeight
+                                );
+
+                                if (windowWidth > 0 && windowHeight > 0) {
+                                    CameraRay ray = camera.getMouseRay(
+                                        room.centre(),
+                                        room.radius(),
+                                        width,
+                                        height,
+                                        windowWidth,
+                                        windowHeight,
+                                        compassMouseX,
+                                        compassMouseY
+                                    );
+
+                                    if (compass.pick(ray.origin, ray.direction)) {
+
+                                        aiVector3D grabOffset = compassMapPoint - compassTool.getNeedlePosition();
+
+                                        compassGrabEast = mapDot(grabOffset, mapEast);
+                                        compassGrabNorth = mapDot(grabOffset, mapNorth);
+
+                                        compassDrag = CompassDrag::Move;
+                                    }
+                                    else {
+                                        PlottingTool* clickedTool = nullptr;
+
+                                        if (rulerTool.contains(compassMapPoint)) {
+                                            clickedTool = &rulerTool;
+                                        }
+                                        else if (protractorTool.contains(compassMapPoint)) {
+                                            clickedTool = &protractorTool;
+                                        }
+
+                                        if (clickedTool != nullptr) {
+                                            compassMode = false;
+                                            compassDrag = CompassDrag::None;
+
+                                            mapDrawing.cancelArcPreview();
+
+                                            if (selectedTool != nullptr) {
+                                                selectedTool->stopDrag();
+                                            }
+
+                                            selectedTool = clickedTool;
+
+                                            selectedTool->beginDrag(compassMapPoint);
+
+                                            if (selectedTool == &rulerTool) {
+                                                std::cout << "Ruler selected.\n";
+                                            }
+                                            else if (selectedTool == &protractorTool) {
+                                                std::cout << "Protractor selected.\n";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if (compassDrag == CompassDrag::Move && hitMapPlane) {
+                        aiVector3D offset = compassMapPoint - mapCentre;
+
+                        compassTool.setNeedlePosition(
+                            mapDot(offset, mapEast) - compassGrabEast,
+                            mapDot(offset, mapNorth) - compassGrabNorth
+                        );
+                    }
+
+                    else if (compassDrag == CompassDrag::Draw && hitMapPlane) {
+                        aiVector3D needleOffset = compassMapPoint - compassTool.getNeedlePosition();
+
+                        float deltaEast = mapDot(needleOffset, mapEast);
+
+                        float deltaNorth = mapDot(needleOffset, mapNorth);
+
+                        if (std::hypot(deltaEast, deltaNorth) > 0.01f) {
+                            float angle = std::atan2(deltaNorth, deltaEast);
+
+                            float angleChange = std::remainder(angle - compassPreviousAngle, 2.0f * pi);
+
+                            compassUnwrappedAngle += angleChange;
+                            compassPreviousAngle = angle;
+
+                            compassArcMinimum = (std::min)(compassArcMinimum, compassUnwrappedAngle);
+
+                            compassArcMaximum = (std::max)(compassArcMaximum, compassUnwrappedAngle);
+
+                            compassTool.setRotationRadians(compassUnwrappedAngle);
+
+                            float sweep = compassArcMaximum - compassArcMinimum;
+
+                            mapDrawing.previewArc(
+                                compassTool.getNeedlePosition(),
+                                compassTool.getRadius(),
+                                compassArcMinimum,
+                                sweep
+                            );
+                        }
+                    }
+                }
+                else if (compassDrag != CompassDrag::None) {
+                    compassDrag = CompassDrag::None;
+
+                    mapDrawing.cancelArcPreview();
+                }
+
+
+                if (mouseLeftPressed && !previousMouseLeftPressed && !compassHandledMouse && !compassMode && !notebookOpen && notebookSlide.visibility(currentTime) <= 0.001f && !gridSheetBlocking) {
 
                     double mouseX = 0.0;
                     double mouseY = 0.0;
@@ -1196,6 +1540,13 @@ int main() {
 
 
                         auto selected = room.pick(ray.origin, ray.direction);
+
+                        bool clickedCompass = false;
+
+                        if (camera.isFocusedOn(FocusTarget::Map) && !pencilMode) {
+                            clickedCompass = compass.pick(ray.origin, ray.direction).has_value();
+                        }
+
 
                         // --------------------------------------------------
                         // Select a plotting instrument
@@ -1223,7 +1574,35 @@ int main() {
                         }
 
 
-                        if (pencilMode && camera.isFocusedOn(FocusTarget::Map)) {
+                        if (clickedCompass) {
+                            aiVector3D grabPoint;
+
+                            if (mapPointUnderMouse(mouseX, mouseY, grabPoint)) {
+                                if (selectedTool != nullptr) {
+                                    selectedTool->stopDrag();
+                                    selectedTool = nullptr;
+                                }
+
+                                mapDrawing.endStroke();
+                                mapDrawing.cancelArcPreview();
+
+                                pencilMode = false;
+                                pencilStrokeActive = false;
+                                rulerStrokeActive = false;
+
+                                aiVector3D grabOffset =
+                                    grabPoint - compassTool.getNeedlePosition();
+
+                                compassGrabEast = mapDot(grabOffset, mapEast);
+                                compassGrabNorth = mapDot(grabOffset, mapNorth);
+
+                                compassMode = true;
+                                compassDrag = CompassDrag::Move;
+
+                                std::cout << "Drawing compass selected.\n";
+                            }
+                        }
+                        else if (pencilMode && camera.isFocusedOn(FocusTarget::Map)) {
                             aiVector3D drawPoint;
 
                             if (mapPointUnderMouse(mouseX, mouseY, drawPoint)) {
@@ -1956,11 +2335,13 @@ int main() {
 
                         if (capture) {
 
+                            intelligenceLog.emplace_back(*capture);
+
                             missionCommunications.onLocalBearingCaptured(*capture);
 
                             notebookPage = 0;
 
-                            bearingNotebook.update(directionFinder.getCaptures(), notebookPage);
+                            bearingNotebook.update(intelligenceLog, notebookPage);
 
                             std::cout
                                 << "Bearing captured: " << std::fixed << std::setprecision(1)
@@ -2032,15 +2413,29 @@ int main() {
                 if (printUpdate.finished) {
                     const IncomingCommunication& message = *printUpdate.finished;
 
+                    bool intelligenceAdded = false;
+
                     if (message.bearing) {
                         if (directionFinder.addRemoteBearing(*message.bearing)) {
 
-                            if (!notebookOpen) {
-                                notebookPage = 0;
-                            }
+                            intelligenceLog.emplace_back(*message.bearing);
 
-                            bearingNotebook.update(directionFinder.getCaptures(), notebookPage);
+                            intelligenceAdded = true;
                         }
+                    }
+
+                    if (message.distance) {
+                        intelligenceLog.emplace_back(*message.distance);
+
+                        intelligenceAdded = true;
+                    }
+
+                    if (intelligenceAdded) {
+                        if (!notebookOpen) {
+                            notebookPage = 0;
+                        }
+
+                        bearingNotebook.update(intelligenceLog, notebookPage);
                     }
 
                     std::cout << "Incoming: " << message.sender << " | " << message.text << '\n';
@@ -2270,6 +2665,12 @@ int main() {
                 rulerTool.draw(shader);
                 protractorTool.draw(shader);
                 pencilTool.draw(shader);
+                compassTool.draw(shader);
+
+                // Temp
+                //compassTool.setOpeningDegrees(130.0f);
+                //compassTool.setOpeningDegrees(60.0f);
+                //compassTool.setRotationRadians(1.57079632679f);
                  
                 const float notebookVisibility = notebookSlide.visibility(currentTime);
 

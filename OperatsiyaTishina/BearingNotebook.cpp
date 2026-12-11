@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -162,7 +163,7 @@ BearingNotebook::~BearingNotebook() {
     }
 }
 
-void BearingNotebook::update(const std::vector<BearingCapture>& captures, std::size_t page) {
+void BearingNotebook::update(const std::vector<IntelligenceCapture>& captures, std::size_t page) {
     std::vector<unsigned char> pixels(textureWidth * textureHeight * 3, 0);
 
     // Rectangle.
@@ -233,7 +234,7 @@ void BearingNotebook::update(const std::vector<BearingCapture>& captures, std::s
     rectangle(625, 12, 3, 756, 83, 61, 43);
 
     text(
-        35, 38, "SIGNAL BEARING LOG",
+        35, 38, "SIGNAL MEASUREMENT LOG",
         4, 61, 47, 34
     );
 
@@ -265,7 +266,7 @@ void BearingNotebook::update(const std::vector<BearingCapture>& captures, std::s
 
     if (visible == 0) {
         text(
-            55, 247, "NO BEARINGS CAPTURED",
+            55, 247, "NO MEASUREMENTS RECORDED",
             3, 76, 62, 47
         );
     }
@@ -274,47 +275,64 @@ void BearingNotebook::update(const std::vector<BearingCapture>& captures, std::s
     for (std::size_t i = 0; i < visible; ++i) {
         std::size_t captureIndex = total - 1 - firstFromEnd - i;
 
-        const BearingCapture& capture = captures[captureIndex];
+        const IntelligenceCapture& record = captures[captureIndex];
 
         int y = 188 + static_cast<int>(i) * 68;
 
         rectangle(34, y - 11, 560, 1, 172, 150, 112);
 
         std::ostringstream heading;
+        std::ostringstream measurement;
 
-        heading
-            << std::setfill('0')
-            << std::setw(2)
-            << captureIndex + 1
-            << "  M-"
-            << std::setw(2)
-            << capture.missionNumber
-            << "  RP-"
-            << std::setw(2)
-            << capture.postNumber
-            << "  "
-            << capture.transmissionFrequencyKHz
-            << " KHZ";
+
+        std::visit([&](const auto& capture) {
+            using CaptureType = std::decay_t<decltype(capture)>;
+
+            heading
+                << std::setfill('0')
+                << std::setw(2)
+                << captureIndex + 1
+                << "  M-"
+                << std::setw(2)
+                << capture.missionNumber
+                << "  RP-"
+                << std::setw(2)
+                << capture.postNumber
+                << "  "
+                << capture.transmissionFrequencyKHz
+                << " KHZ";
+
+            measurement
+                << std::fixed
+                << std::setprecision(1)
+                << "E " << capture.observerEast
+                << " N " << capture.observerNorth
+                << "   ";
+
+            if constexpr (std::is_same_v<CaptureType, BearingCapture>) {
+                measurement
+                    << std::setfill('0')
+                    << std::setw(5)
+                    << capture.bearingDegrees
+                    << " +/- "
+                    << capture.uncertaintyDegrees
+                    << " DEG";
+            }
+            else if constexpr (std::is_same_v<CaptureType, DistanceCapture>) {
+                measurement
+                    << "DIST "
+                    << capture.distanceKm
+                    << " +/- "
+                    << capture.uncertaintyKm
+                    << " KM";
+            }
+
+        }, record);
 
         text(
             47, y, heading.str(),
             3, 61, 47, 34
         );
-
-        std::ostringstream measurement;
-
-        measurement
-            << std::fixed
-            << std::setprecision(1)
-            << "E " << capture.observerEast
-            << " N " << capture.observerNorth
-            << "   "
-            << std::setfill('0')
-            << std::setw(5)
-            << capture.bearingDegrees
-            << " +/- "
-            << capture.uncertaintyDegrees
-            << " DEG";
 
         text(
             65, y + 29, measurement.str(),

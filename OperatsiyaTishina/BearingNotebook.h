@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DirectionFinder.h"
+#include "IntelligenceCapture.h"
 
 #include <glad/glad.h>
 
@@ -17,7 +17,7 @@ public:
     BearingNotebook(const BearingNotebook&) = delete;
     BearingNotebook& operator=(const BearingNotebook&) = delete;
 
-    void update(const std::vector<BearingCapture>& captures, std::size_t page);
+    void update(const std::vector<IntelligenceCapture>& captures, std::size_t page);
 
     void draw(const Shader& shader) const;
 

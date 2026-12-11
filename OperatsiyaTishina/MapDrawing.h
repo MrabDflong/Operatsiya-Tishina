@@ -27,6 +27,23 @@ public:
 
     void setStraightStrokeEnd(const aiVector3D& worldPoint);
 
+    bool drawArc(
+        const aiVector3D& worldCentre,
+        float radius,
+        float startAngle,
+        float sweepAngle
+    );
+
+    void previewArc(
+        const aiVector3D& worldCentre,
+        float radius,
+        float startAngle,
+        float sweepAngle
+    );
+
+    bool commitArcPreview();
+    void cancelArcPreview();
+
     void endStroke();
 
     bool eraseNearest(
@@ -48,6 +65,8 @@ private:
     PlottingSurface surface;
 
     Drawing strokes;
+    Drawing arcPreview;
+
     std::vector<Drawing> undoHistory;
 
     bool drawing = false;
@@ -59,6 +78,14 @@ private:
         const aiVector3D& worldPoint,
         PencilPoint& point
     ) const;
+
+    Drawing buildArc(
+        const aiVector3D& worldCentre,
+        float radius,
+        float startAngle,
+        float sweepAngle
+    ) const;
+
 
     // Record reversible editing operation.
     void saveUndoState();

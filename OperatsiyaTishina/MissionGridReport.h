@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DirectionFinder.h"
+#include "IntelligenceCapture.h"
 #include "MissionDefinition.h"
 #include "PageSlide.h"
 
@@ -101,7 +101,7 @@ public:
         statusText = "AWAITING TRANSMISSION";
     }
 
-    GridReportResult submit(const std::vector<BearingCapture>& captures, bool interceptionRecovered) {
+    GridReportResult submit(const std::vector<IntelligenceCapture>& captures, bool interceptionRecovered) {
         missingPost = 0;
 
         if (mission == nullptr || completed) {
@@ -119,24 +119,96 @@ public:
             return GridReportResult::MissingInterception;
         }
 
-        for (int post : mission->requiredListeningPosts) {
-            bool recorded = std::any_of(captures.begin(), captures.end(),
-                [&](const BearingCapture& capture) {
-                    return capture.missionNumber == mission->number &&
-                        capture.transmissionFrequencyKHz == mission->target.frequencyKHz &&
-                        capture.postNumber == post;
+
+        // --------------------------------------------------
+        // Validate collected intelligence
+        // --------------------------------------------------
+
+        // Check for a bearing belonging to the current mission.
+        auto hasBearing = [&](int postNumber) {
+            return std::any_of(
+                captures.begin(),
+                captures.end(),
+                [&](const IntelligenceCapture& record) {
+                    const BearingCapture* capture = std::get_if<BearingCapture>(&record);
+
+                    return capture != nullptr &&
+                        capture->missionNumber == mission->number &&
+                        capture->transmissionFrequencyKHz ==
+                        mission->target.frequencyKHz &&
+                        capture->postNumber == postNumber;
+                }
+            );
+        };
+
+        auto hasDistance = [&](int postNumber) {
+            return std::any_of(
+                captures.begin(),
+                captures.end(),
+                [&](const IntelligenceCapture& record) {
+                    const DistanceCapture* capture = std::get_if<DistanceCapture>(&record);
+
+                    return capture != nullptr &&
+                        capture->missionNumber == mission->number &&
+                        capture->transmissionFrequencyKHz ==
+                        mission->target.frequencyKHz &&
+                        capture->postNumber == postNumber;
+                }
+            );
+        };
+
+        if (!hasBearing(1)) {
+            missingPost = 1;
+
+            statusText = "RP-01 BEARING REQUIRED";
+
+            return GridReportResult::MissingLocal;
+        }
+
+        // Validate required supporting intelligence.
+        for (int postNumber : mission->requiredListeningPosts) {
+            if (postNumber == 1) {
+                continue;
+            }
+
+            const auto report = std::find_if(
+                mission->remoteReports.begin(),
+                mission->remoteReports.end(),
+                [postNumber](const MissionRemoteReport& candidate) {
+                    return candidate.postNumber == postNumber;
                 }
             );
 
-            if (!recorded) {
-                missingPost = post;
+            bool evidenceReceived = false;
 
-                statusText = listeningPostCallsign(post) + " BEARING REQUIRED";
+            if (report != mission->remoteReports.end()) {
+                switch (report->kind) {
+                case RemoteReportKind::Bearing:
+                    evidenceReceived = hasBearing(postNumber);
+                    break;
 
-                return post == 1 ? GridReportResult::MissingLocal : GridReportResult::MissingRemote;
+                case RemoteReportKind::Distance:
+                    evidenceReceived = hasDistance(postNumber);
+                    break;
+
+                case RemoteReportKind::Unavailable:
+                    break;
+                }
+            }
+
+            if (!evidenceReceived) {
+                missingPost = postNumber;
+
+                statusText = "SUPPORTING INTELLIGENCE REQUIRED";
+
+                return GridReportResult::MissingRemote;
             }
         }
 
+
+        // --------------------------------------------------
+        // Validate submitted grid reference
+        // --------------------------------------------------
 
         // Example: 153443 = E15.3 / N44.3.
         int eastingDigits = std::stoi(entry.substr(0, 3));

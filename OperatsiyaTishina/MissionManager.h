@@ -20,7 +20,7 @@ public:
         0.5f,
         { 1, 2 },
         {
-            {2, 7.0f, RemoteReportKind::Bearing},
+            {2, 30.0f, RemoteReportKind::Distance},
             {3, 15.0f, RemoteReportKind::Unavailable}
         },
         "../Assets/Audio/Interception_01.wav"

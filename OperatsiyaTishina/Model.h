@@ -47,6 +47,11 @@ public:
 
     void setTransform(const aiMatrix4x4& transform);
 
+    void setMeshGroupTransform(
+        const std::string& prefix,
+        const aiMatrix4x4& transform
+    );
+
     // Return nearest object intersected by a ray.
     std::optional<PickResult> pick(
         const aiVector3D& origin,
@@ -83,6 +88,8 @@ private:
     std::vector<Mesh> meshes;
 
     aiMatrix4x4 modelTransform;
+
+    std::unordered_map<std::string, aiMatrix4x4> meshGroupTransforms;
 
     // Tuning knob animation state.
     float tuningAngleRadians = 0.0f;

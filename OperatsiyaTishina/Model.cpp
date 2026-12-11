@@ -402,6 +402,10 @@ void Model::setTransform(const aiMatrix4x4& transform) {
     modelTransform = transform;
 }
 
+void Model::setMeshGroupTransform(const std::string& prefix, const aiMatrix4x4& transform) {
+    meshGroupTransforms[prefix] = transform;
+}
+
 
 void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* playbackShader, const Shader* bearingsShader) const {
     glActiveTexture(GL_TEXTURE0);
@@ -536,6 +540,15 @@ void Model::draw(const Shader& shader, const Shader* crtShader, const Shader* pl
             meshTransform.b4 = bandwidthPivot.y - s * bandwidthPivot.x - c * bandwidthPivot.y;
         }
 
+
+        for (const auto& group : meshGroupTransforms) {
+            if (mesh.name.rfind(group.first, 0) == 0) {
+                meshTransform = group.second * meshTransform;
+                break;
+            }
+        }
+
+
         // Send this mesh's transformation to vertex shader.
         aiMatrix4x4 finalTransform = modelTransform * meshTransform;
 
@@ -604,14 +617,35 @@ std::optional<PickResult> Model::pick(const aiVector3D& origin, const aiVector3D
     aiMatrix4x4 inverseTransform = modelTransform;
     inverseTransform.Inverse();
 
-    aiVector3D modelOrigin = inverseTransform * origin;
+    aiVector3D baseModelOrigin = inverseTransform * origin;
 
-    aiVector3D modelDirection = inverseTransform * (origin + direction) - modelOrigin;
-
+    aiVector3D baseModelDirection = inverseTransform * (origin + direction) - baseModelOrigin;
 
     for (const Mesh& mesh : meshes) {
-        aiVector3D localOrigin = origin;
-        aiVector3D localDirection = direction;
+        aiVector3D modelOrigin = baseModelOrigin;
+        aiVector3D modelDirection = baseModelDirection;
+
+        for (const auto& group : meshGroupTransforms) {
+            if (mesh.name.rfind(group.first, 0) == 0) {
+                aiMatrix4x4 inverseGroup = group.second;
+
+                inverseGroup.Inverse();
+
+                aiVector3D transformedOrigin =
+                    inverseGroup * modelOrigin;
+
+                modelDirection =
+                    inverseGroup * (modelOrigin + modelDirection) -
+                    transformedOrigin;
+
+                modelOrigin = transformedOrigin;
+
+                break;
+            }
+        }
+
+        aiVector3D localOrigin = modelOrigin;
+        aiVector3D localDirection = modelDirection;
 
         if (tuningPivotReady && isRotatingTuningMesh(mesh.name)) {
 

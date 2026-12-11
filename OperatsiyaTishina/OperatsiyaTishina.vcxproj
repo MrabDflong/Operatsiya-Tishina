@@ -137,6 +137,7 @@
     <ClCompile Include="Camera.cpp" />
     <ClCompile Include="CommunicationsDisplay.cpp" />
     <ClCompile Include="DirectionFinder.cpp" />
+    <ClCompile Include="DrawingCompass.cpp" />
     <ClCompile Include="InterceptionSystem.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MapDrawing.cpp" />
@@ -180,6 +181,8 @@
     <ClInclude Include="Camera.h" />
     <ClInclude Include="CommunicationsDisplay.h" />
     <ClInclude Include="DirectionFinder.h" />
+    <ClInclude Include="DrawingCompass.h" />
+    <ClInclude Include="IntelligenceCapture.h" />
     <ClInclude Include="InterceptionSystem.h" />
     <ClInclude Include="MapDrawing.h" />
     <ClInclude Include="MapGrid.h" />
