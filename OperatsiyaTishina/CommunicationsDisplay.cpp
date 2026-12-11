@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -27,6 +28,9 @@ namespace {
     constexpr Colour textMuted{ 0.32f, 0.32f, 0.27f, 1.0f };
 
     constexpr Colour warning{ 0.43f, 0.25f, 0.18f, 1.0f };
+
+    constexpr Colour unknownInk{ 0.40f, 0.13f, 0.11f, 1.0f };
+    constexpr Colour unknownBodyInk{ 0.12f, 0.09f, 0.07f, 1.0f };
 
     constexpr Colour paperShadow{ 0.0f, 0.0f, 0.0f, 0.45f };
     constexpr Colour paperRule{ 0.69f, 0.64f, 0.51f, 1.0f };
@@ -120,6 +124,16 @@ namespace {
         }
     }
 
+
+    std::string printedPrefix(const std::string& text, std::size_t& remaining) {
+        const std::size_t count = std::min(text.size(), remaining);
+
+        remaining -= count;
+
+        return text.substr(0, count);
+    }
+
+
     // Wrap on words and hard-limit unusually long tokens.
     std::vector<std::string> wrap(const std::string& text, std::size_t columns) {
         std::istringstream words(text);
@@ -182,13 +196,113 @@ CommunicationsDisplay::~CommunicationsDisplay() {
     glDeleteVertexArrays(1, &vao);
 }
 
-void CommunicationsDisplay::receive(const IncomingCommunication& message, double now) {
+
+std::size_t CommunicationsDisplay::Entry::printedCharacters(double now) const {
+    if (printDuration <= 0.0 || now >= printStartedAt + printDuration) {
+
+        return (std::numeric_limits<std::size_t>::max)();
+    }
+
+    const double elapsed = now - printStartedAt;
+
+    double progress = std::clamp(
+        elapsed / printDuration,
+        0.0,
+        1.0
+    );
+
+    const double startDelay = 0.08;
+
+    const double finishDelay =
+        type == CommunicationType::UnregisteredTransmission
+        ? 0.08
+        : 0.20;
+
+    progress = std::clamp(
+        (progress - startDelay) /
+        (1.0 - startDelay - finishDelay),
+        0.0,
+        1.0
+    );
+
+    if (type == CommunicationType::UnregisteredTransmission) {
+        if (progress < 0.40) {
+            progress = progress / 0.40 * 0.48;
+        }
+        else if (progress < 0.58) {
+            progress = 0.48;
+        }
+        else {
+            progress = 0.48 + (progress - 0.58) / 0.42 * 0.52;
+        }
+    }
+
+    if (progress >= 1.0) {
+        return (std::numeric_limits<std::size_t>::max)();
+    }
+
+    const std::size_t totalCharacters =
+        sender.size() +
+        headline.size() +
+        bearingText.size() +
+        description.size() +
+        3;
+
+    return static_cast<std::size_t>(totalCharacters * progress);
+}
+
+
+void CommunicationsDisplay::receive(const IncomingCommunication& message) {
+    pendingMessages.push_back(message);
+}
+
+void CommunicationsDisplay::beginPrinting(const IncomingCommunication& message, double now, double duration) {
     Entry entry;
     entry.sender = message.sender;
     entry.description = message.text;
-    entry.headline = message.sender == "HQ-04" ? "POSITION REPORT" : "FREQUENCY " + std::to_string(message.frequencyKHz) + " KHZ";
+    entry.type = message.type;
 
-    if (message.bearing) {
+    entry.printStartedAt = now;
+    entry.printDuration = duration;
+
+    //entry.headline = message.sender == "HQ-04" ? "POSITION REPORT" : "FREQUENCY " + std::to_string(message.frequencyKHz) + " KHZ";
+
+    switch (message.type) {
+    case CommunicationType::OperationalDirective:
+        entry.headline = "OPERATIONAL DIRECTIVE";
+        break;
+
+    case CommunicationType::PositionReport:
+        entry.headline = "POSITION REPORT";
+        break;
+
+    case CommunicationType::BearingReport:
+    case CommunicationType::DistanceReport:
+        entry.headline = "FREQUENCY " + std::to_string(message.frequencyKHz) + " KHZ";
+        break;
+
+    case CommunicationType::UnregisteredTransmission:
+        entry.headline = "UNKNOWN SOURCE";
+        break;
+    }
+
+    if (message.type == CommunicationType::UnregisteredTransmission) {
+        entry.bearingText = "AUTHENTICATION FAILED";
+    }
+    else if (message.distance) {
+        std::ostringstream value;
+
+        value << std::fixed << std::setprecision(1)
+            << "DISTANCE " << message.distance->distanceKm
+            << " +/- " << message.distance->uncertaintyKm
+            << " KM";
+
+        entry.bearingText = value.str();
+    }
+    else if (message.type == CommunicationType::DistanceReport) {
+        entry.bearingText = "DISTANCE UNAVAILABLE";
+    }
+    else if (message.bearing) {
         std::ostringstream value;
         value << std::fixed << std::setprecision(1)
               << "BEARING " << message.bearing->bearingDegrees
@@ -196,7 +310,10 @@ void CommunicationsDisplay::receive(const IncomingCommunication& message, double
               << " DEG";
         entry.bearingText = value.str();
     }
-    else if (message.sender == "HQ-04") {
+    else if (message.type == CommunicationType::OperationalDirective) {
+        entry.bearingText = "PRIORITY: INTERCEPTION";
+    }
+    else if (message.type == CommunicationType::PositionReport) {
         entry.bearingText = "HEADQUARTERS RESPONSE";
     }
     else {
@@ -209,9 +326,47 @@ void CommunicationsDisplay::receive(const IncomingCommunication& message, double
         if (lastReadCount > 0) --lastReadCount;
     }
     latestArrival = now;
+    printEndsAt = now + duration;
+
+    notificationEndsAt = now + std::max(
+        notificationDurationSeconds,
+        duration + minimumReadingSeconds
+    );
+
     logPage = 0;
-    if (logOpen) lastReadCount = messages.size();
+
+    if (logOpen) {
+        lastReadCount = messages.size();
+    }
 }
+
+
+CommunicationsDisplay::PrintUpdate CommunicationsDisplay::updatePrinting(double now, double routineDuration, double unknownDuration) {
+    PrintUpdate result;
+
+    if (activePrint && now >= printEndsAt) {
+        result.finished = std::move(activePrint);
+        activePrint.reset();
+    }
+
+    if (!activePrint && !pendingMessages.empty() && now >= notificationEndsAt) {
+
+        activePrint.emplace(std::move(pendingMessages.front()));
+
+        pendingMessages.pop_front();
+
+        const bool unregistered = activePrint->type == CommunicationType::UnregisteredTransmission;
+
+        const double duration = std::max(0.5, unregistered ? unknownDuration : routineDuration);
+
+        beginPrinting(*activePrint, now, duration);
+
+        result.started = activePrint->type;
+    }
+
+    return result;
+}
+
 
 void CommunicationsDisplay::toggleLog(double now) {
     logOpen = !logOpen;
@@ -306,25 +461,49 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
             );
 
         for (std::size_t i = 0; i < count; ++i) {
-            const Entry& entry =
+            const Entry& entry = 
                 messages[
                     messages.size() - 1 - first - i
                 ];
 
             float yy = top + static_cast<float>(i) * step;
 
+            const bool unregistered = entry.type == CommunicationType::UnregisteredTransmission;
+
+            std::size_t remaining = entry.printedCharacters(now);
+
+            if (unregistered) {
+                rectangle(
+                    mesh,
+                    x + 31,
+                    yy,
+                    3.0f,
+                    step - 17.0f,
+                    unknownInk,
+                    width,
+                    height
+                );
+            }
+
             letters(
                 mesh,
-                entry.sender + "   " + entry.headline,
+                printedPrefix(
+                    entry.sender + "   " + entry.headline,
+                    remaining
+                ),
                 x + 38, yy,
-                scale, warning, width, height
+                scale,
+                unregistered ? unknownInk : warning,
+                width, height
             );
 
             letters(
                 mesh,
-                entry.bearingText,
+                printedPrefix(entry.bearingText, remaining),
                 x + 38, yy + line,
-                scale, textBright, width, height
+                scale,
+                unregistered ? unknownInk : textBright,
+                width, height
             );
 
             const auto wrapped = wrap(entry.description, columns);
@@ -333,11 +512,17 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
                 letters(
                     mesh,
-                    wrapped[j],
+                    printedPrefix(wrapped[j], remaining),
                     x + 38,
                     yy + (2 + j) * line,
-                    scale, textMuted, width, height
+                    scale,
+                    unregistered ? unknownBodyInk : textMuted,
+                    width, height
                 );
+
+                if (remaining > 0 && j + 1 < wrapped.size()) {
+                    --remaining;
+                }
             }
 
 
@@ -387,9 +572,13 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
             textMuted, width, height
         );
     }
-    else if (!messages.empty() && now - latestArrival < 10.0) {
+    else if (!messages.empty() && now < notificationEndsAt) {
 
         const Entry& entry = messages.back();
+
+        const bool unregistered = entry.type == CommunicationType::UnregisteredTransmission;
+
+        std::size_t remaining = entry.printedCharacters(now);
 
         float w = std::min(
             static_cast<float>(width) - 2.0f * margin,
@@ -401,14 +590,8 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
         const double age = now - latestArrival;
 
         float incomingVisibility = std::min(
-            PageSlide::ease(
-                static_cast<float>(age / PageSlide::duration)
-            ),
-            PageSlide::ease(
-                static_cast<float>(
-                    (10.0 - age) / PageSlide::duration
-                    )
-            )
+            PageSlide::ease(static_cast<float>(age / PageSlide::duration)),
+            PageSlide::ease(static_cast<float>((notificationEndsAt - now) / PageSlide::duration))
         );
 
         float x = -w - 12.0f + (w + margin + 12.0f) * incomingVisibility;
@@ -417,12 +600,32 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
         frame(mesh, x, y, w, h, width, height);
 
+        if (unregistered) {
+            rectangle(
+                mesh,
+                x + 31,
+                y + 17,
+                3.0f,
+                h - 62.0f,
+                unknownInk,
+                width,
+                height
+            );
+        }
+
         letters(
             mesh,
-            "INCOMING / " + entry.sender,
+            "INCOMING / " + printedPrefix(
+                entry.sender,
+                remaining
+            ),
             x + 38, y + 17,
-            scale, warning, width, height
+            scale,
+            unregistered ? unknownInk : warning,
+            width, height
         );
+
+        printedPrefix("   ", remaining);
 
         rectangle(
             mesh,
@@ -433,16 +636,20 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
         letters(
             mesh,
-            entry.headline,
+            printedPrefix(entry.headline, remaining),
             x + 38, y + 59,
-            scale, textMuted, width, height
+            scale,
+            unregistered ? unknownInk : textMuted,
+            width, height
         );
 
         letters(
             mesh,
-            entry.bearingText,
+            printedPrefix(entry.bearingText, remaining),
             x + 38, y + 81,
-            scale, textBright, width, height
+            scale,
+            unregistered ? unknownInk : textBright,
+            width, height
         );
 
         const std::size_t columns = static_cast<std::size_t>(std::max(8.0f, (w - 76.0f) / (6.0f * scale)));
@@ -450,14 +657,19 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
         const auto wrapped = wrap(entry.description, columns);
 
         for (std::size_t i = 0; i < std::min<std::size_t>(3, wrapped.size()); ++i) {
-
             letters(
                 mesh,
-                wrapped[i],
+                printedPrefix(wrapped[i], remaining),
                 x + 38,
                 y + 110 + i * line,
-                scale, textMuted, width, height
+                scale,
+                unregistered ? unknownBodyInk : textMuted,
+                width, height
             );
+
+            if (remaining > 0 && i + 1 < wrapped.size()) {
+                --remaining;
+            }
         }
 
         rectangle(
@@ -495,14 +707,38 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
                 lastReadCount
             );
 
+        bool unknownUnread = false;
+
+        for (std::size_t i = messages.size() - unread; i < messages.size(); ++i) {
+
+            if (messages[i].type == CommunicationType::UnregisteredTransmission) {
+                unknownUnread = true;
+                break;
+            }
+        }
+
+        if (unknownUnread) {
+            rectangle(
+                mesh,
+                x + 31,
+                y + 8,
+                3.0f,
+                26.0f,
+                unknownInk,
+                width,
+                height
+            );
+        }
+
         letters(
             mesh,
             "COMMS [I]  UNREAD " +
-            std::to_string(unread),
+            std::to_string(unread) +
+            (unknownUnread ? " !!" : ""),
             x + 38,
             y + 13,
             1.5f,
-            textBright,
+            unknownUnread ? unknownInk : textBright,
             width,
             height
         );
@@ -510,7 +746,7 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
 
     // --------------------------------------------------
-    // Mission 01: paper position-report form
+    // Paper position-report form
     // --------------------------------------------------
 
     if (gridReport != nullptr && gridReport->visibility(now) > 0.001f) {
@@ -560,7 +796,7 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
         letters(
             mesh,
-            "TARGET FREQUENCY: 6532 KHZ",
+            "TARGET: UNIDENTIFIED TRANSMITTER",
             x + 38, y + 93,
             scale, textMuted, width, height
         );

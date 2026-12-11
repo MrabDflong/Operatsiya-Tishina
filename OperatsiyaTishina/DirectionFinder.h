@@ -33,6 +33,8 @@ struct BearingCapture {
     // Observer location on Sector 04 grid.
     float observerEast = 0.0f;
     float observerNorth = 0.0f;
+
+    int missionNumber = 0;
 };
 
 class DirectionFinder {
@@ -46,7 +48,7 @@ public:
     const BearingReading& getReading() const;
 
     // Save bearing when reception is stable.
-    bool captureBearing();
+    bool captureBearing(int missionNumber);
 
     bool addRemoteBearing(const BearingCapture& report);
 

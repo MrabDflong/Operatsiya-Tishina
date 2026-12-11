@@ -1,7 +1,7 @@
 #pragma once
 
 #include "DirectionFinder.h"
-#include "MapGrid.h"
+#include "MissionDefinition.h"
 #include "PageSlide.h"
 
 #include <algorithm>
@@ -11,6 +11,7 @@
 
 enum class GridReportResult {
     Incomplete,
+    MissingInterception,
     MissingLocal,
     MissingRemote,
     Rejected,
@@ -18,8 +19,30 @@ enum class GridReportResult {
     AlreadyCompleted
 };
 
+
 class MissionGridReport {
 public:
+
+    void setMission(const MissionDefinition* definition, double now) {
+        mission = definition;
+
+        completed = false;
+        missingPost = 0;
+
+        entry.clear();
+
+        open = false;
+        slide.setOpen(false, now);
+
+        statusText = mission
+            ? "AWAITING TRANSMISSION"
+            : "NO ACTIVE POSITION REPORT";
+    }
+
+    int missingPostNumber() const {
+        return missingPost;
+    }
+
     void toggle(double now) {
         open = !open;
         slide.setOpen(open, now);
@@ -61,7 +84,7 @@ public:
     }
 
     void enterDigit(int digit) {
-        if (!open || completed || digit < 0 || digit > 9 || entry.size() >= 6) {
+        if (!open || mission == nullptr || completed || digit < 0 || digit > 9 || entry.size() >= 6) {
             return;
         }
 
@@ -70,7 +93,7 @@ public:
     }
 
     void backspace() {
-        if (!open || completed || entry.empty()) {
+        if (!open || mission == nullptr || completed || entry.empty()) {
             return;
         }
 
@@ -78,9 +101,11 @@ public:
         statusText = "AWAITING TRANSMISSION";
     }
 
-    GridReportResult submit(const std::vector<BearingCapture>& captures) {
-        if (completed) {
-            statusText = "MISSION 01 ALREADY COMPLETE";
+    GridReportResult submit(const std::vector<BearingCapture>& captures, bool interceptionRecovered) {
+        missingPost = 0;
+
+        if (mission == nullptr || completed) {
+            statusText = "NO ACTIVE POSITION REPORT";
             return GridReportResult::AlreadyCompleted;
         }
 
@@ -89,29 +114,27 @@ public:
             return GridReportResult::Incomplete;
         }
 
-        bool localRecorded = std::any_of(captures.begin(), captures.end(),
-            [](const BearingCapture& capture) {
-                return capture.transmissionFrequencyKHz == 6532 &&
-                    capture.postNumber == 1;
-            }
-        );
-
-        if (!localRecorded) {
-            statusText = "RP-01 BEARING REQUIRED";
-            return GridReportResult::MissingLocal;
+        if (!interceptionRecovered) {
+            statusText = "VOICE INTERCEPTION REQUIRED";
+            return GridReportResult::MissingInterception;
         }
 
+        for (int post : mission->requiredListeningPosts) {
+            bool recorded = std::any_of(captures.begin(), captures.end(),
+                [&](const BearingCapture& capture) {
+                    return capture.missionNumber == mission->number &&
+                        capture.transmissionFrequencyKHz == mission->target.frequencyKHz &&
+                        capture.postNumber == post;
+                }
+            );
 
-        bool remoteRecorded = std::any_of(captures.begin(), captures.end(),
-            [](const BearingCapture& capture) {
-                return capture.transmissionFrequencyKHz == 6532 &&
-                    capture.postNumber == 2;
+            if (!recorded) {
+                missingPost = post;
+
+                statusText = listeningPostCallsign(post) + " BEARING REQUIRED";
+
+                return post == 1 ? GridReportResult::MissingLocal : GridReportResult::MissingRemote;
             }
-        );
-
-        if (!remoteRecorded) {
-            statusText = "RP-02 BEARING REQUIRED";
-            return GridReportResult::MissingRemote;
         }
 
 
@@ -122,33 +145,28 @@ public:
         float estimatedEast = eastingDigits / 10.0f;
         float estimatedNorth = northingDigits / 10.0f;
 
-        const MapGrid::Transmitter* target = MapGrid::findTransmitter(6532);
-
-        if (target == nullptr) {
-            statusText = "MISSION TARGET UNAVAILABLE";
-            return GridReportResult::Rejected;
-        }
-
         float distanceKm = std::hypot(
-            estimatedEast - target->position.east,
-            estimatedNorth - target->position.north
+            estimatedEast - mission->target.position.east,
+            estimatedNorth - mission->target.position.north
         );
 
-        // Degree of plotting error.
-        constexpr float acceptanceRadiusKm = 0.5f;
-
-        if (distanceKm <= acceptanceRadiusKm) {
+        if (distanceKm <= mission->acceptanceRadiusKm) {
             completed = true;
-            statusText = "MISSION 01 COMPLETE";
+
+            statusText = "MISSION " + twoDigitNumber(mission->number) + " COMPLETE";
+
             return GridReportResult::Accepted;
         }
 
-        // Do not reveal actual position or error distance.
         statusText = "POSITION NOT CONFIRMED";
         return GridReportResult::Rejected;
     }
 
 private:
+    const MissionDefinition* mission = nullptr;
+
+    int missingPost = 0;
+
     bool open = false;
     bool completed = false;
 

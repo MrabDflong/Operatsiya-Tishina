@@ -92,14 +92,16 @@ const BearingReading& DirectionFinder::getReading() const {
     return currentReading;
 }
 
-bool DirectionFinder::captureBearing() {
+bool DirectionFinder::captureBearing(int missionNumber) {
     // Don't save bad measurement.
-    if (!currentReading.hasSignal || !currentReading.stable) {
+    if (missionNumber <= 0 || !currentReading.hasSignal || !currentReading.stable) {
 
         return false;
     }
 
     BearingCapture capture;
+
+    capture.missionNumber = missionNumber;
 
     capture.transmissionFrequencyKHz = currentReading.transmissionFrequencyKHz;
 
@@ -149,6 +151,7 @@ bool DirectionFinder::addRemoteBearing(const BearingCapture& report) {
     bool alreadyReceived = std::any_of(captures.begin(), captures.end(),
         [&](const BearingCapture& saved) {
             return
+                saved.missionNumber == report.missionNumber &&
                 saved.transmissionFrequencyKHz ==
                 report.transmissionFrequencyKHz &&
                 saved.postNumber == report.postNumber;

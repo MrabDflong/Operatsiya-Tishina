@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Signal.h"
+#include "MissionDefinition.h"
 
 #include <miniaudio.h>
 
@@ -10,9 +11,18 @@
 #include <cstdint>
 #include <vector>
 
+
+enum class TeleprinterSound {
+    None,
+    Routine,
+    Unregistered
+};
+
+
+
 class RadioAudio {
 public:
-    RadioAudio();
+    explicit RadioAudio(const std::vector<MissionDefinition>& missions);
     ~RadioAudio();
 
     RadioAudio(const RadioAudio&) = delete;
@@ -20,10 +30,14 @@ public:
 
     void update(const SignalReading& reading, int gainPercent);
 
+    void setActiveMissionVoiceFrequency(int frequencyKHz);
+
     void toggleMute();
     bool isMuted() const;
 
-    void playIncomingMessage();
+    void playIncomingMessage(TeleprinterSound sound = TeleprinterSound::Routine);
+
+    double teleprinterDuration(TeleprinterSound sound) const;
 
     // Length of one recording in seconds.
     static constexpr int captureDurationSeconds = 18;
@@ -51,21 +65,38 @@ private:
 
     void generateSamples(float* output, ma_uint32 frameCount);
 
-    void loadVoice(const char* path);
+    void loadVoice(int frequencyKHz, const char* path);
 
-    void loadNotification(const char* path);
+    bool missionAudioReady() const;
+
+    void loadNotification(const char* path, std::vector<float>& samples);
 
     void loadBackgroundMusic(const char* path);
 
     ma_device device{};
     bool deviceReady = false;
 
-    std::vector<float> voiceSamples;
+    struct VoiceClip {
+        int frequencyKHz;
+        std::vector<float> samples;
+    };
+
+    std::vector<VoiceClip> voiceClips;
+
+    const std::vector<float>* activeVoiceSamples = nullptr;
+
     std::size_t voiceCursor = 0;
 
     std::vector<float> notificationSamples;
+    std::vector<float> unknownNotificationSamples;
+
+    const std::vector<float>* activeNotificationSamples = nullptr;
+
     std::size_t notificationCursor = 0;
-    std::atomic<bool> notificationRequested{ false };
+
+    std::atomic<TeleprinterSound> notificationRequested{
+        TeleprinterSound::None
+    };
 
 
     std::vector<float> backgroundSamples;
@@ -91,6 +122,12 @@ private:
 
     // Values shared between game and audio threads.
     std::atomic<int> targetStationKHz{ 0 };
+
+    std::atomic<int> activeMissionVoiceFrequencyKHz{ 0 };
+
+    
+    std::atomic<int> appliedMissionVoiceFrequencyKHz{ 0 };
+
 
     std::atomic<float> targetStrength{ 0.0f };
     std::atomic<float> targetClarity{ 0.0f };

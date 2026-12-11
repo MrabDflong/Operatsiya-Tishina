@@ -12,6 +12,8 @@ uniform int uContentMilli;
 uniform int uGainMilli;
 uniform int uTimeMilli;
 
+uniform int uNarrativeInterferenceMilli;
+
 uniform int uFrequencyKHz;
 
 const float PI = 3.14159265359;
@@ -226,6 +228,49 @@ float frequencyReadout(vec2 uv, int frequencyKHz) {
 }
 
 
+vec3 applyNarrativeInterference(vec3 colour, vec2 uv, float time) {
+    float intensity = clamp(
+        float(uNarrativeInterferenceMilli) / 1000.0,
+        0.0,
+        1.0
+    );
+
+    if (intensity <= 0.0) {
+        return colour;
+    }
+
+    float bandPositionA = fract(time * 0.65);
+    float bandPositionB = fract(time * 0.38 + 0.42);
+
+    float bandA = 1.0 - smoothstep(
+        0.015,
+        0.065,
+        abs(uv.y - bandPositionA)
+    );
+
+    float bandB = 1.0 - smoothstep(
+        0.005,
+        0.030,
+        abs(uv.y - bandPositionB)
+    );
+
+    float bands = max(bandA, bandB * 0.65);
+
+    float noise = randomValue(
+        floor(uv * vec2(320.0, 180.0)) +
+        floor(time * 12.0)
+    );
+
+    vec3 phosphorNoise = vec3(0.08, 0.85, 0.32);
+
+    colour *= 1.0 - intensity * bands * 0.35;
+
+    colour += phosphorNoise * intensity * (bands * 0.12 + noise * 0.045);
+
+    return clamp(colour, 0.0, 1.0);
+}
+
+
 void main() {
     float strength = clamp(float(uSignalMilli) / 1000.0, 0.0, 1.0);
 
@@ -392,6 +437,9 @@ void main() {
         frequencyInk *
         scanlines *
         vignette;
+
+
+    colour = applyNarrativeInterference(colour, uv, time);
 
     FragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
 }

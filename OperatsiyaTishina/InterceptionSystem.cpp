@@ -3,9 +3,18 @@
 #include <algorithm>
 #include <iostream>
 
+
+void InterceptionSystem::setTargetFrequencyKHz(int frequencyKHz) {
+    targetFrequencyKHz = frequencyKHz;
+
+    state = InterceptionState::Idle;
+
+    goodReceptionSeconds = 0.0f;
+}
+
 bool InterceptionSystem::begin(RadioAudio& audio) {
 
-    if (!audio.beginCapture()) {
+    if (targetFrequencyKHz == 0 || !audio.beginCapture()) {
         return false;
     }
 
@@ -47,10 +56,7 @@ void InterceptionSystem::update(
     if (goodReceptionSeconds >= requiredGoodSeconds) {
         state = InterceptionState::Recovered;
 
-        std::cout
-            << "Interception recovered successfully.\n"
-            << "Station Seven: convoy departs at 04:30.\n"
-            << "Route marker: Twelve.\n";
+        std::cout << "Interception recovered successfully.\n";
     }
     else {
         state = InterceptionState::Failed;

@@ -12,6 +12,8 @@ enum class InterceptionState {
 
 class InterceptionSystem {
 public:
+    void setTargetFrequencyKHz(int frequencyKHz);
+
     bool begin(RadioAudio& audio);
 
     void update(
@@ -31,7 +33,7 @@ private:
 
     float goodReceptionSeconds = 0.0f;
 
-    static constexpr int targetFrequencyKHz = 6532;
+    int targetFrequencyKHz = 0;
 
     // At least 75% of the recording must have 85% quality.
     static constexpr float requiredQuality = 0.85f;

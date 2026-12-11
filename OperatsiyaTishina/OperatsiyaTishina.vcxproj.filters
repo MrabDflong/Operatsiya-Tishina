@@ -186,5 +186,14 @@
     <ClInclude Include="MissionGridReport.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="MissionManager.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MissionDefinition.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="NarrativeController.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

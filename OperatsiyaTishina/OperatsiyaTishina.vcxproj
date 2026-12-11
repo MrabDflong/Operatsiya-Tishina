@@ -184,8 +184,11 @@
     <ClInclude Include="MapDrawing.h" />
     <ClInclude Include="MapGrid.h" />
     <ClInclude Include="MissionCommunications.h" />
+    <ClInclude Include="MissionDefinition.h" />
     <ClInclude Include="MissionGridReport.h" />
+    <ClInclude Include="MissionManager.h" />
     <ClInclude Include="Model.h" />
+    <ClInclude Include="NarrativeController.h" />
     <ClInclude Include="PageSlide.h" />
     <ClInclude Include="PlottingTool.h" />
     <ClInclude Include="Radio.h" />

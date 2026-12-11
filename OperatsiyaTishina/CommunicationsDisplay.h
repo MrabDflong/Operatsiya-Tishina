@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <deque>
 #include <string>
+#include <optional>
 
 class MissionGridReport;
 
@@ -22,7 +23,19 @@ public:
     CommunicationsDisplay(const CommunicationsDisplay&) = delete;
     CommunicationsDisplay& operator=(const CommunicationsDisplay&) = delete;
 
-    void receive(const IncomingCommunication& message, double now);
+    struct PrintUpdate {
+        std::optional<CommunicationType> started;
+        std::optional<IncomingCommunication> finished;
+    };
+
+    void receive(const IncomingCommunication& message);
+
+    PrintUpdate updatePrinting(
+        double now,
+        double routineDuration,
+        double unknownDuration
+    );
+
     void toggleLog(double now);
     void olderPage();
     void newerPage();
@@ -32,16 +45,43 @@ public:
         return logOpen;
     }
 
+    bool canReceiveNarrative(double now) const {
+        return pendingMessages.empty() && !activePrint.has_value() && now >= notificationEndsAt;
+    }
+
 private:
     struct Entry {
         std::string sender;
         std::string headline;
         std::string description;
         std::string bearingText;
+
+        CommunicationType type = CommunicationType::BearingReport;
+
+        double printStartedAt = 0.0;
+        double printDuration = 0.0;
+
+        std::size_t printedCharacters(double now) const;
     };
 
+    static constexpr double notificationDurationSeconds = 10.0;
+    static constexpr double minimumReadingSeconds = 3.0;
+
+    void beginPrinting(
+        const IncomingCommunication& message,
+        double now,
+        double duration
+    );
+
+    std::deque<IncomingCommunication> pendingMessages;
+    std::optional<IncomingCommunication> activePrint;
+
     std::deque<Entry> messages;
+
     double latestArrival = -1000.0;
+    double printEndsAt = -1000.0;
+    double notificationEndsAt = -1000.0;
+
     bool logOpen = false;
     PageSlide logSlide;
 

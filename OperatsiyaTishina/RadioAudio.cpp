@@ -4,13 +4,14 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <utility>
 
 namespace {
     constexpr float pi = 3.14159265358979323846f;
     constexpr float sampleRate = 48000.0f;
 }
 
-RadioAudio::RadioAudio() {
+RadioAudio::RadioAudio(const std::vector<MissionDefinition>& missions) {
 
     // Allocate enough space for 18 seconds of audio.
     capturedSamples.resize(
@@ -21,9 +22,16 @@ RadioAudio::RadioAudio() {
 
 
     // Load WAV.
-    loadVoice("../Assets/Audio/Interception_01.wav");
+    for (const MissionDefinition& mission : missions) {
+        loadVoice(
+            mission.target.frequencyKHz,
+            mission.voicePath.c_str()
+        );
+    }
 
-    loadNotification("../Assets/Audio/Incoming_Teleprinter_RTTY.wav");
+    loadNotification("../Assets/Audio/Incoming_Teleprinter_RTTY.wav", notificationSamples);
+
+    loadNotification("../Assets/Audio/Teleprinter_Unknown.wav", unknownNotificationSamples);
 
 
     // Temporary AI background music.
@@ -61,7 +69,9 @@ RadioAudio::~RadioAudio() {
     }
 }
 
-void RadioAudio::loadVoice(const char* path) {
+void RadioAudio::loadVoice(int frequencyKHz, const char* path) {
+    VoiceClip clip{ frequencyKHz, {} };
+
     ma_decoder_config config = ma_decoder_config_init(
         ma_format_f32,
         1,
@@ -91,8 +101,8 @@ void RadioAudio::loadVoice(const char* path) {
         );
 
         if (framesRead > 0) {
-            voiceSamples.insert(
-                voiceSamples.end(),
+            clip.samples.insert(
+                clip.samples.end(),
                 chunk.data(),
                 chunk.data() + static_cast<std::size_t>(framesRead)
             );
@@ -105,33 +115,52 @@ void RadioAudio::loadVoice(const char* path) {
 
     ma_decoder_uninit(&decoder);
 
-    if (voiceSamples.empty()) {
+    if (clip.samples.empty()) {
         std::cerr << "Warning: Voice recording contains no samples.\n";
         return;
     }
 
-    std::cout << "Voice recording loaded: " << static_cast<float>(voiceSamples.size()) / sampleRate << " seconds.\n";
+    std::cout << "Voice recording loaded for "
+        << frequencyKHz << " kHz: "
+        << static_cast<float>(clip.samples.size()) / sampleRate
+        << " seconds.\n";
+
+    voiceClips.push_back(std::move(clip));
 }
 
-void RadioAudio::loadNotification(const char* path) {
-    ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, static_cast<ma_uint32>(sampleRate));
+void RadioAudio::loadNotification(const char* path, std::vector<float>& samples) {
+    ma_decoder_config config = ma_decoder_config_init(
+        ma_format_f32,
+        1,
+        static_cast<ma_uint32>(sampleRate)
+    );
 
     ma_decoder decoder{};
 
     if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) {
-        std::cerr << "Warning: Incoming alert sound not found: " << path << '\n';
+        std::cerr << "Warning: Teleprinter sound not found: " << path << '\n';
+
         return;
     }
 
     constexpr std::size_t chunkSize = 4096;
     std::array<float, chunkSize> chunk{};
 
+    samples.clear();
+
     while (true) {
         ma_uint64 framesRead = 0;
-        ma_result result = ma_decoder_read_pcm_frames(&decoder, chunk.data(), chunk.size(), &framesRead);
 
-        notificationSamples.insert(
-            notificationSamples.end(), chunk.data(),
+        ma_result result = ma_decoder_read_pcm_frames(
+            &decoder,
+            chunk.data(),
+            chunk.size(),
+            &framesRead
+        );
+
+        samples.insert(
+            samples.end(),
+            chunk.data(),
             chunk.data() + static_cast<std::size_t>(framesRead)
         );
 
@@ -142,10 +171,15 @@ void RadioAudio::loadNotification(const char* path) {
 
     ma_decoder_uninit(&decoder);
 
-    notificationCursor = notificationSamples.size();
+    if (samples.empty()) {
+        std::cerr << "Warning: Empty teleprinter sound: " << path << '\n';
 
-    std::cout << "Incoming alert sound loaded: "
-        << notificationSamples.size() / sampleRate
+        return;
+    }
+
+    std::cout << "Teleprinter sound loaded: "
+        << path << " | "
+        << samples.size() / sampleRate
         << " seconds.\n";
 }
 
@@ -242,6 +276,19 @@ void RadioAudio::update(const SignalReading& reading, int gainPercent) {
     targetToneHz.store(toneHz);
 }
 
+
+
+void RadioAudio::setActiveMissionVoiceFrequency(int frequencyKHz) {
+    activeMissionVoiceFrequencyKHz.store(frequencyKHz);
+}
+
+bool RadioAudio::missionAudioReady() const {
+    return activeMissionVoiceFrequencyKHz.load() == appliedMissionVoiceFrequencyKHz.load();
+}
+
+
+
+
 void RadioAudio::toggleMute() {
     muted.store(!muted.load());
 }
@@ -250,15 +297,49 @@ bool RadioAudio::isMuted() const {
     return muted.load();
 }
 
-void RadioAudio::playIncomingMessage() {
-    if (deviceReady && !notificationSamples.empty()) {
-        notificationRequested.store(true);
+void RadioAudio::playIncomingMessage(TeleprinterSound sound) {
+    if (!deviceReady || sound == TeleprinterSound::None) {
+        return;
     }
+
+    // Fall back to the routine sound if the unknown sound is missing.
+    if (sound == TeleprinterSound::Unregistered &&
+        unknownNotificationSamples.empty()) {
+
+        sound = TeleprinterSound::Routine;
+    }
+
+    if (sound == TeleprinterSound::Routine &&
+        notificationSamples.empty()) {
+
+        return;
+    }
+
+    notificationRequested.store(sound);
+}
+
+double RadioAudio::teleprinterDuration(TeleprinterSound sound) const {
+    if (sound == TeleprinterSound::None) {
+        return 0.0;
+    }
+
+    if (sound == TeleprinterSound::Unregistered && !unknownNotificationSamples.empty()) {
+
+        return static_cast<double>(unknownNotificationSamples.size()) / sampleRate;
+    }
+
+    if (!notificationSamples.empty()) {
+        return static_cast<double>(notificationSamples.size()) / sampleRate;
+    }
+
+    return 4.0;
 }
 
 
 bool RadioAudio::beginCapture() {
     if (!deviceReady ||
+        !missionAudioReady() ||
+        activeMissionVoiceFrequencyKHz.load() == 0 ||
         capturing.load() ||
         captureRequested.load()) {
         return false;
@@ -273,11 +354,11 @@ bool RadioAudio::beginCapture() {
 }
 
 bool RadioAudio::captureFinished() const {
-    return captureComplete.load();
+    return missionAudioReady() && captureComplete.load();
 }
 
 float RadioAudio::captureProgress() const {
-    if (capturedSamples.empty()) {
+    if (!missionAudioReady() || capturedSamples.empty()) {
         return 0.0f;
     }
 
@@ -291,7 +372,9 @@ float RadioAudio::captureProgress() const {
 
 void RadioAudio::toggleCapturePlayback() {
 
-    if (capturing.load() || captureRequested.load()) {
+    if (!missionAudioReady() ||
+        capturing.load() ||
+        captureRequested.load()) {
         return;
     }
 
@@ -304,11 +387,11 @@ void RadioAudio::toggleCapturePlayback() {
 }
 
 bool RadioAudio::isPlayingCapture() const {
-    return playingCapture.load();
+    return missionAudioReady() && playingCapture.load();
 }
 
 float RadioAudio::playbackProgress() const {
-    if (capturedSamples.empty()) {
+    if (!missionAudioReady() || capturedSamples.empty()) {
         return 0.0f;
     }
 
@@ -322,7 +405,7 @@ float RadioAudio::playbackProgress() const {
 
 bool RadioAudio::getCapturedWaveform(std::array<float, 64>& waveform) const {
     // Only read buffer after audio thread has finished writing recording.
-    if (!captureComplete.load()) {
+    if (!captureFinished()) {
         return false;
     }
 
@@ -365,8 +448,59 @@ void RadioAudio::dataCallback(ma_device* device, void* output, const void* input
 
 void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
 
-    if (notificationRequested.exchange(false)) {
+    const int authorisedVoiceKHz = activeMissionVoiceFrequencyKHz.load();
+
+    if (authorisedVoiceKHz != appliedMissionVoiceFrequencyKHz.load()) {
+        activeVoiceSamples = nullptr;
+
+
+        for (const VoiceClip& clip : voiceClips) {
+            if (clip.frequencyKHz == authorisedVoiceKHz) {
+                activeVoiceSamples = &clip.samples;
+                break;
+            }
+        }
+
+
+        voiceCursor = 0;
+        voiceFilterState = 0.0f;
+        smoothedVoiceLevel = 0.0f;
+
+
+        captureRequested.store(false);
+        playbackRequested.store(false);
+        stopPlaybackRequested.store(false);
+
+
+        capturing.store(false);
+        playingCapture.store(false);
+        captureComplete.store(false);
+
+        captureCursor = 0;
+        playbackCursor = 0;
+
+        capturedFrames.store(0);
+        playedFrames.store(0);
+
+        appliedMissionVoiceFrequencyKHz.store(authorisedVoiceKHz);
+    }
+
+
+    const TeleprinterSound requestedSound = notificationRequested.exchange(TeleprinterSound::None);
+
+    switch (requestedSound) {
+    case TeleprinterSound::Routine:
+        activeNotificationSamples = &notificationSamples;
         notificationCursor = 0;
+        break;
+
+    case TeleprinterSound::Unregistered:
+        activeNotificationSamples = &unknownNotificationSamples;
+        notificationCursor = 0;
+        break;
+
+    case TeleprinterSound::None:
+        break;
     }
 
 
@@ -418,7 +552,11 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
 
     float toneHz = targetToneHz.load();
 
-    bool isVoiceStation = stationKHz == 6532 && !voiceSamples.empty();
+    bool isVoiceStation =
+        authorisedVoiceKHz != 0 &&
+        stationKHz == authorisedVoiceKHz &&
+        activeVoiceSamples != nullptr &&
+        !activeVoiceSamples->empty();
 
     bool isToneStation = stationKHz != 0 && !isVoiceStation;
 
@@ -473,18 +611,17 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
         float time = static_cast<float>(sampleCounter) / sampleRate;
 
         // -------------------------------------------------
-        // First intercepted voice transmission
+        // Active mission voice transmission
         // -------------------------------------------------
 
         float voiceSample = 0.0f;
 
-        if (!voiceSamples.empty()) {
-            // Advance the broadcast even when not tuned to it.
-            voiceSample = voiceSamples[voiceCursor];
+        if (activeVoiceSamples != nullptr && !activeVoiceSamples->empty()) {
+            voiceSample = (*activeVoiceSamples)[voiceCursor];
 
             ++voiceCursor;
 
-            if (voiceCursor >= voiceSamples.size()) {
+            if (voiceCursor >= activeVoiceSamples->size()) {
                 voiceCursor = 0;
             }
         }
@@ -593,12 +730,19 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
             backgroundCursor += 2;
         }
 
-        if (notificationCursor < notificationSamples.size()) {
+        if (activeNotificationSamples != nullptr && notificationCursor < activeNotificationSamples->size()) {
 
-            float notification = notificationSamples[notificationCursor++] * 0.90f;
+            constexpr float teleprinterVolume = 0.90f;
+
+            float notification = (*activeNotificationSamples)[notificationCursor++] * teleprinterVolume;
 
             leftSample += notification;
             rightSample += notification;
+
+
+            if (notificationCursor >= activeNotificationSamples->size()) {
+                activeNotificationSamples = nullptr;
+            }
         }
 
         leftSample = std::clamp(

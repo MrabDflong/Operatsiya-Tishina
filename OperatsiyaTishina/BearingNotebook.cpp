@@ -286,10 +286,13 @@ void BearingNotebook::update(const std::vector<BearingCapture>& captures, std::s
             << std::setfill('0')
             << std::setw(2)
             << captureIndex + 1
-            << "   RP-"
+            << "  M-"
+            << std::setw(2)
+            << capture.missionNumber
+            << "  RP-"
             << std::setw(2)
             << capture.postNumber
-            << "   "
+            << "  "
             << capture.transmissionFrequencyKHz
             << " KHZ";
 

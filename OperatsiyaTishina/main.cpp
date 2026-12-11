@@ -20,6 +20,8 @@
 #include "CommunicationsDisplay.h"
 #include "PageSlide.h"
 #include "MissionGridReport.h"
+#include "MissionManager.h"
+#include "NarrativeController.h"
 
 
 #include <algorithm>
@@ -31,6 +33,10 @@
 #include <cstddef>
 
 
+// Correct locations:
+// 01: 153443
+// 02: 142466
+// 03: 214464
 
 
 
@@ -262,8 +268,12 @@ int main() {
 
         Radio radio;
         SignalEnvironment signalEnvironment;
-        
-        RadioAudio radioAudio;
+
+        MissionManager missionManager;
+
+        NarrativeController narrativeController;
+
+        RadioAudio radioAudio(missionManager.definitions());
         InterceptionSystem interception;
 
         DirectionFinder directionFinder;
@@ -271,6 +281,7 @@ int main() {
         RemoteBearingSystem remoteBearingSystem;
 
         MissionCommunications missionCommunications;
+
 
         // Captured bearings displayed here.
         BearingNotebook bearingNotebook;
@@ -312,13 +323,45 @@ int main() {
         bool previousComma = false;
         bool previousPeriod = false;
 
-
         // Recorded waveform for playback CRT.
         std::array<float, 64> capturedWaveform{};
 
         bool waveformReady = false;
 
-        // Track key presses to avoid repeated tuning every frame.
+
+        auto applyMission = [&](double now) {
+            const MissionDefinition* mission = missionManager.current();
+
+            missionCommunications.setMission(mission);
+
+            gridReport.setMission(mission, now);
+
+            interception.setTargetFrequencyKHz(missionManager.activeVoiceFrequencyKHz());
+
+            radioAudio.setActiveMissionVoiceFrequency(missionManager.activeVoiceFrequencyKHz());
+
+            capturedWaveform.fill(0.0f);
+            waveformReady = false;
+
+            if (mission != nullptr) {
+                narrativeController.onMissionStarted(mission->number, now);
+            }
+        };
+
+
+        auto issueDirective = [&]() {
+            if (auto directive = missionManager.createDirective()) {
+                communicationsDisplay.receive(*directive);
+            }
+        };
+
+
+        const double missionStartTime = glfwGetTime();
+
+        applyMission(missionStartTime);
+        issueDirective();
+
+
         bool previousTuneLeftPressed = false;
         bool previousTuneRightPressed = false;
         bool previousMouseLeftPressed = false;
@@ -335,6 +378,10 @@ int main() {
 
 
         double bearingSavedUntil = 0.0;
+
+        double narrativeInterferenceStartedAt = -1000.0;
+
+        constexpr double narrativeInterferenceDuration = 1.8;
 
         // Track mouse dragging on the radio's tuning knob.
         bool draggingTuningKnob = false;
@@ -418,6 +465,13 @@ int main() {
             previousTime = currentTime;
 
 
+            if (communicationsDisplay.canReceiveNarrative(currentTime) && missionManager.update(currentTime)) {
+                applyMission(currentTime);
+
+                issueDirective();
+            }
+
+
             // Update camera movement, rotation and input.
             camera.update(window, deltaTime);
 
@@ -485,19 +539,25 @@ int main() {
 
             if (gridReport.isOpen() && gridSubmit && !previousSubmitPressed) {
 
-                GridReportResult result = gridReport.submit(directionFinder.getCaptures());
+                GridReportResult result = gridReport.submit(directionFinder.getCaptures(), interception.isRecovered());
 
                 IncomingCommunication reply;
 
                 reply.sender = "HQ-04";
-                reply.frequencyKHz = 6532;
+                reply.type = CommunicationType::PositionReport;
+
 
                 switch (result) {
-
                 case GridReportResult::Incomplete:
                     reply.text =
                         "INVALID REPORT FORMAT. "
                         "SIX GRID DIGITS REQUIRED.";
+                    break;
+
+                case GridReportResult::MissingInterception:
+                    reply.text =
+                        "REPORT REJECTED. "
+                        "RECOVER A CLEAR VOICE RECORDING BEFORE SUBMISSION.";
                     break;
 
                 case GridReportResult::MissingLocal:
@@ -508,8 +568,9 @@ int main() {
 
                 case GridReportResult::MissingRemote:
                     reply.text =
-                        "REPORT REJECTED. "
-                        "RP-02 SUPPORTING BEARING REQUIRED.";
+                        "REPORT REJECTED. " +
+                        listeningPostCallsign(gridReport.missingPostNumber()) +
+                        " SUPPORTING BEARING REQUIRED.";
                     break;
 
                 case GridReportResult::Rejected:
@@ -521,28 +582,31 @@ int main() {
                 case GridReportResult::Accepted:
                     reply.text =
                         "COORDINATES CONFIRMED. "
-                        "TRANSMITTER SOURCE LOCATED. "
-                        "MISSION 01 COMPLETE.";
+                        "TRANSMITTER SOURCE LOCATED. MISSION " +
+                        twoDigitNumber(missionManager.current()->number) +
+                        " COMPLETE.";
                     break;
 
                 case GridReportResult::AlreadyCompleted:
-                    reply.text = 
-                        "MISSION 01 ALREADY COMPLETE. "
-                        "FURTHER REPORT NOT REQUIRED.";
+                    reply.text = missionManager.isCompleted()
+                        ? "ALL ASSIGNMENTS COMPLETE. FURTHER REPORT NOT REQUIRED."
+                        : "NO ACTIVE POSITION REPORT. AWAIT HQ-04 DIRECTIVE.";
                     break;
                 }
 
-                communicationsDisplay.receive(
-                    reply,
-                    currentTime
-                );
-
-                radioAudio.playIncomingMessage();
+                communicationsDisplay.receive(reply);
 
                 gridReport.onHeadquartersReply(
                     currentTime,
                     result == GridReportResult::Accepted
                 );
+
+                if (result == GridReportResult::Accepted) {
+                    missionManager.completeCurrentMission(currentTime);
+
+                    applyMission(currentTime);
+                }
+
 
                 std::cout << "HEADQUARTERS: " << reply.text << '\n';
             }
@@ -1879,7 +1943,12 @@ int main() {
 
                 if ((bearingPressed && !previousBearingPressed) || bearingButtonRequested) {
 
-                    if (directionFinder.captureBearing()) {
+                    const MissionDefinition* mission = missionManager.current();
+
+                    if (mission == nullptr) {
+                        std::cout << "No active assignment.\n";
+                    }
+                    else if (directionFinder.captureBearing(mission->number)) {
 
                         bearingSavedUntil = currentTime + 2.5;
 
@@ -1914,36 +1983,68 @@ int main() {
                 // Temp controls: H = RP-02, J = RP-03
                 // --------------------------------------------------
 
-                auto incomingMessage = missionCommunications.update(deltaTime, remoteBearingSystem);
+                auto incomingMessage = missionCommunications.update(
+                    deltaTime,
+                    remoteBearingSystem
+                );
 
                 if (incomingMessage) {
-                    if (incomingMessage->bearing) {
+                    communicationsDisplay.receive(*incomingMessage);
+                }
 
-                        if (directionFinder.addRemoteBearing(
-                            *incomingMessage->bearing
-                        )) {
+
+
+                // --------------------------------------------------
+                // Narrative communications
+                // --------------------------------------------------
+
+                auto narrativeMessage = narrativeController.update(
+                    currentTime,
+                    communicationsDisplay.canReceiveNarrative(currentTime)
+                );
+
+                if (narrativeMessage) {
+                    communicationsDisplay.receive(*narrativeMessage);
+                }
+
+
+                // --------------------------------------------------
+                // Mechanical teleprinter processing
+                // --------------------------------------------------
+
+                auto printUpdate = communicationsDisplay.updatePrinting(currentTime,
+                    radioAudio.teleprinterDuration(TeleprinterSound::Routine),
+                    radioAudio.teleprinterDuration(TeleprinterSound::Unregistered)
+                );
+
+                if (printUpdate.started) {
+                    const bool unregistered = *printUpdate.started == CommunicationType::UnregisteredTransmission;
+
+                    const TeleprinterSound sound = unregistered ? TeleprinterSound::Unregistered : TeleprinterSound::Routine;
+
+                    radioAudio.playIncomingMessage(sound);
+
+                    if (unregistered) {
+                        narrativeInterferenceStartedAt = currentTime;
+                    }
+                }
+
+                if (printUpdate.finished) {
+                    const IncomingCommunication& message = *printUpdate.finished;
+
+                    if (message.bearing) {
+                        if (directionFinder.addRemoteBearing(*message.bearing)) {
 
                             if (!notebookOpen) {
                                 notebookPage = 0;
                             }
 
-                            bearingNotebook.update(
-                                directionFinder.getCaptures(),
-                                notebookPage
-                            );
+                            bearingNotebook.update(directionFinder.getCaptures(), notebookPage);
                         }
                     }
 
-                    communicationsDisplay.receive(*incomingMessage, currentTime);
-
-                    radioAudio.playIncomingMessage();
-
-                    std::cout << "Incoming: " << incomingMessage->sender << " | " << incomingMessage->text << '\n';
+                    std::cout << "Incoming: " << message.sender << " | " << message.text << '\n';
                 }
-
-
-
-
 
 
 
@@ -1976,9 +2077,31 @@ int main() {
                 // Lower-right pilot: green when the bearing is stable.
                 shader.setInt("uBearingStable", directionFinder.getReading().stable ? 1 : 0);
 
+                // Calculate temporary narrative interference.
+                const double interferenceAge = currentTime - narrativeInterferenceStartedAt;
+
+                const double interferenceAttack = std::clamp(
+                    interferenceAge / 0.15,
+                    0.0,
+                    1.0
+                );
+
+                const double interferenceRelease = std::clamp(
+                    (narrativeInterferenceDuration - interferenceAge) /
+                    (narrativeInterferenceDuration - 0.15),
+                    0.0,
+                    1.0
+                );
+
+                const double interferenceStrength = interferenceAttack * interferenceRelease;
+                
+                const int interferenceMilli = static_cast<int>(interferenceStrength * 1000.0);
+
                 // Set up animated CRT shader.
                 crtShader.use();
                 crtShader.setMat4("uViewProjection", &viewProjection.a1);
+
+                crtShader.setInt("uNarrativeInterferenceMilli", interferenceMilli);
 
                 // Display actual frequency on signal CRT.
                 crtShader.setInt(
@@ -2028,6 +2151,11 @@ int main() {
                 playbackShader.setMat4(
                     "uViewProjection",
                     &viewProjection.a1
+                );
+
+                playbackShader.setInt(
+                    "uNarrativeInterferenceMilli",
+                    static_cast<int>(interferenceMilli * 0.45)
                 );
 
                 // Send recording state: idle, recording, recovered or failed.
@@ -2091,6 +2219,8 @@ int main() {
                 bearingsShader.use();
 
                 bearingsShader.setMat4("uViewProjection", &viewProjection.a1);
+
+                bearingsShader.setInt("uNarrativeInterferenceMilli", static_cast<int>(interferenceMilli * 0.65));
 
                 bearingsShader.setInt("uTimeMilli", static_cast<int>(glfwGetTime() * 1000.0));
 

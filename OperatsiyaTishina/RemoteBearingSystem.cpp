@@ -102,3 +102,56 @@ std::optional<BearingCapture>RemoteBearingSystem::requestReport(int postNumber, 
 
     return capture;
 }
+
+
+std::optional<DistanceCapture> RemoteBearingSystem::requestDistanceReport(int postNumber, int frequencyKHz) const {
+    if (postNumber == 1) {
+        return std::nullopt;
+    }
+
+    const MapGrid::Transmitter* transmitter = MapGrid::findTransmitter(frequencyKHz);
+
+    if (transmitter == nullptr) {
+        return std::nullopt;
+    }
+
+    const MapGrid::ListeningPost* post = nullptr;
+
+    for (const MapGrid::ListeningPost& candidate : MapGrid::listeningPosts) {
+        if (candidate.number == postNumber) {
+            post = &candidate;
+            break;
+        }
+    }
+
+    if (post == nullptr) {
+        return std::nullopt;
+    }
+
+    const float trueDistance = std::hypot(
+        transmitter->position.east - post->position.east,
+        transmitter->position.north - post->position.north
+    );
+
+    constexpr float uncertainty = 0.3f;
+
+    const float phase = static_cast<float>(frequencyKHz) * 0.017f + 
+        static_cast<float>(postNumber) * 1.731f;
+
+    const float measurementError = uncertainty * 0.5f * std::sin(phase);
+
+    const float measuredDistance = std::round((trueDistance + measurementError) * 10.0f) / 10.0f;
+
+    DistanceCapture capture;
+
+    capture.transmissionFrequencyKHz = frequencyKHz;
+    capture.postNumber = postNumber;
+
+    capture.distanceKm = measuredDistance;
+    capture.uncertaintyKm = uncertainty;
+
+    capture.observerEast = post->position.east;
+    capture.observerNorth = post->position.north;
+
+    return capture;
+}
