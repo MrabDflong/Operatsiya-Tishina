@@ -48,7 +48,23 @@ public:
             {3, 24.0f, RemoteReportKind::Bearing}
         },
         "../Assets/Audio/Interception_03.wav"
+        },
+        {
+            4,
+            MapGrid::transmitters[4],
+            9000,
+            10000,
+            0.5f,
+            { 1, 2, 3 },
+            {
+                { 2, 6.0f, RemoteReportKind::Distance },
+                { 3, 18.0f, RemoteReportKind::Bearing }
+            },
+            "../Assets/Audio/Interception_04.wav"
         }
+
+
+
     }) {}
 
 
@@ -131,5 +147,5 @@ private:
 
     double nextDirectiveAt = 0.0;
 
-    static constexpr double directiveDelaySeconds = 10.0;
+    static constexpr double directiveDelaySeconds = 0.0;
 };

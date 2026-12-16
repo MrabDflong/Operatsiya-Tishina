@@ -18,7 +18,7 @@ namespace {
     };
 
 
-    constexpr std::array<ReportProfile, 8> profiles{ {
+    constexpr std::array<ReportProfile, 10> profiles{ {
             // Frequency, station, quality, available.
 
             { 6532,  2, 0.82f, true },
@@ -31,7 +31,10 @@ namespace {
             { 8425,  3, 0.74f, true },
 
             { 10900, 2, 0.55f, true },
-            { 10900, 3, 0.88f, true }
+            { 10900, 3, 0.88f, true },
+
+            { 9327, 2, 0.80f, true },
+            { 9327, 3, 0.94f, true }
         } };
 }
 
@@ -63,7 +66,7 @@ std::optional<BearingCapture>RemoteBearingSystem::requestReport(int postNumber, 
     const ReportProfile* profile = nullptr;
 
     for (const ReportProfile& candidate : profiles) {
-        if (candidate.frequencyKHz == frequencyKHz && candidate.postNumber == postNumber) {
+        if (candidate.frequencyKHz == transmitter->frequencyKHz && candidate.postNumber == postNumber) {
 
             profile = &candidate;
             break;

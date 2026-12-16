@@ -9,12 +9,16 @@ uniform mat4 uMeshTransform;
 
 out vec3 vNormal;
 out vec2 vUV;
+out vec3 vWorldPosition;
 
 void main() {
     vNormal = mat3(uMeshTransform) * aNormal;
     vUV = aUV;
 
     vec4 worldPosition = uMeshTransform * vec4(aPosition, 1.0);
+
+    vWorldPosition = worldPosition.xyz;
+
     gl_Position = uViewProjection * worldPosition;
 
 

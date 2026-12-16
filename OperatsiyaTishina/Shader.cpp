@@ -100,9 +100,23 @@ void Shader::use() const {
     glUseProgram(programID);
 }
 
+GLint Shader::getUniformLocation(const std::string& name) const {
+    const auto existing = uniformCache.find(name);
+
+    if (existing != uniformCache.end()) {
+        return existing->second;
+    }
+
+    const GLint location = glGetUniformLocation(programID, name.c_str());
+
+    uniformCache.emplace(name, location);
+
+    return location;
+}
+
 
 void Shader::setMat4(const std::string& name, const float* values) const {
-    GLint location = glGetUniformLocation(programID, name.c_str());
+    const GLint location = getUniformLocation(name);
 
     if (location >= 0) {
         glUniformMatrix4fv(location, 1, GL_TRUE, values);
@@ -110,7 +124,7 @@ void Shader::setMat4(const std::string& name, const float* values) const {
 }
 
 void Shader::setVec3(const std::string& name, float x, float y, float z) const {
-    GLint location = glGetUniformLocation(programID, name.c_str());
+    const GLint location = getUniformLocation(name);
 
     if (location >= 0) {
         glUniform3f(location, x, y, z);
@@ -118,9 +132,10 @@ void Shader::setVec3(const std::string& name, float x, float y, float z) const {
 }
 
 void Shader::setInt(const std::string& name, int value) const {
-    GLint location = glGetUniformLocation(programID, name.c_str());
+    const GLint location = getUniformLocation(name);
 
     if (location >= 0) {
         glUniform1i(location, value);
     }
 }
+

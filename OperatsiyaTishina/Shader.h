@@ -2,6 +2,7 @@
 
 #include <glad/glad.h>
 #include <string>
+#include <unordered_map>
 
 class Shader {
 public:
@@ -21,4 +22,8 @@ public:
 
 private:
     GLuint programID = 0;
+
+    mutable std::unordered_map<std::string, GLint> uniformCache;
+
+    GLint getUniformLocation(const std::string& name) const;
 };

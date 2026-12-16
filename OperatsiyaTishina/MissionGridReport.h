@@ -16,7 +16,8 @@ enum class GridReportResult {
     MissingRemote,
     Rejected,
     Accepted,
-    AlreadyCompleted
+    AlreadyCompleted,
+	AwaitingCommunication
 };
 
 
@@ -79,7 +80,15 @@ public:
         return entry;
     }
 
+    void setReadinessText(const std::string& text) {
+        readinessText = text;
+    }
+
     const std::string& status() const {
+        if (statusText == "AWAITING TRANSMISSION") {
+            return readinessText;
+        }
+
         return statusText;
     }
 
@@ -101,7 +110,16 @@ public:
         statusText = "AWAITING TRANSMISSION";
     }
 
-    GridReportResult submit(const std::vector<IntelligenceCapture>& captures, bool interceptionRecovered) {
+
+    void setConcealAvailable(bool available) {
+        concealAvailable = available;
+    }
+
+    bool canConceal() const {
+        return concealAvailable;
+    }
+
+    GridReportResult submit(const std::vector<IntelligenceCapture>& captures, bool interceptionRecovered, bool awaitingCommunication = false) {
         missingPost = 0;
 
         if (mission == nullptr || completed) {
@@ -134,8 +152,10 @@ public:
 
                     return capture != nullptr &&
                         capture->missionNumber == mission->number &&
-                        capture->transmissionFrequencyKHz ==
-                        mission->target.frequencyKHz &&
+                        MapGrid::sameTransmitter(
+                            capture->transmissionFrequencyKHz,
+                            mission->target.frequencyKHz
+                        ) &&
                         capture->postNumber == postNumber;
                 }
             );
@@ -150,8 +170,10 @@ public:
 
                     return capture != nullptr &&
                         capture->missionNumber == mission->number &&
-                        capture->transmissionFrequencyKHz ==
-                        mission->target.frequencyKHz &&
+                        MapGrid::sameTransmitter(
+                            capture->transmissionFrequencyKHz,
+                            mission->target.frequencyKHz
+                        ) &&
                         capture->postNumber == postNumber;
                 }
             );
@@ -164,6 +186,8 @@ public:
 
             return GridReportResult::MissingLocal;
         }
+
+       
 
         // Validate required supporting intelligence.
         for (int postNumber : mission->requiredListeningPosts) {
@@ -203,6 +227,16 @@ public:
 
                 return GridReportResult::MissingRemote;
             }
+
+
+            
+
+        }
+
+        if (awaitingCommunication) {
+            statusText = "AWAIT FURTHER COMMUNICATIONS";
+
+            return GridReportResult::AwaitingCommunication;
         }
 
 
@@ -246,4 +280,8 @@ private:
 
     std::string entry;
     std::string statusText = "AWAITING TRANSMISSION";
+
+    std::string readinessText = "RECORDING REQUIRED";
+
+    bool concealAvailable = false;
 };

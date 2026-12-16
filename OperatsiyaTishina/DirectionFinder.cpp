@@ -32,8 +32,9 @@ void DirectionFinder::update(const SignalReading& signal, float deltaTime, float
     }
 
 
-    if (trackedTransmissionFrequencyKHz != selected->frequencyKHz) {
-        trackedTransmissionFrequencyKHz = selected->frequencyKHz;
+    if (trackedTransmissionFrequencyKHz != signal.transmissionFrequencyKHz) {
+
+        trackedTransmissionFrequencyKHz = signal.transmissionFrequencyKHz;
 
         stableReceptionSeconds = 0.0f;
     }
@@ -66,7 +67,7 @@ void DirectionFinder::update(const SignalReading& signal, float deltaTime, float
     currentReading.hasSignal = true;
 
 
-    currentReading.transmissionFrequencyKHz = selected->frequencyKHz;
+    currentReading.transmissionFrequencyKHz = signal.transmissionFrequencyKHz;
 
     currentReading.bearingDegrees = normaliseBearing(trueBearing + drift);
 

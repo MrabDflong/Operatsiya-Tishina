@@ -35,6 +35,8 @@ public:
     void toggleMute();
     bool isMuted() const;
 
+    void setPaused(bool paused);
+
     void playIncomingMessage(TeleprinterSound sound = TeleprinterSound::Routine);
 
     double teleprinterDuration(TeleprinterSound sound) const;

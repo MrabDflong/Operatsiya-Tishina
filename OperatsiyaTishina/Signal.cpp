@@ -1,10 +1,104 @@
 #include "Signal.h"
+#include "MapGrid.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
 
+
+void SignalEnvironment::retireTransmitter(int frequencyKHz, double now) {
+    constexpr double shutdownDelaySeconds = 15.0;
+
+    for (Transmission& transmission : transmissions) {
+        if (!transmission.active || transmission.shutdownAt >= 0.0) {
+
+            continue;
+        }
+
+        if (MapGrid::sameTransmitter(transmission.frequencyKHz, frequencyKHz)) {
+            transmission.shutdownAt = now + shutdownDelaySeconds;
+
+            transmission.frequencyChangeAt = -1.0;
+        }
+    }
+}
+
+
+bool SignalEnvironment::scheduleFrequencyChange(int frequencyKHz, double now, double delaySeconds) {
+    for (Transmission& transmission : transmissions) {
+
+        if (!transmission.active || transmission.shutdownAt >= 0.0 || transmission.frequencyChangeAt >= 0.0) {
+
+            continue;
+        }
+
+        if (!MapGrid::sameTransmitter(transmission.frequencyKHz, frequencyKHz)) {
+            continue;
+        }
+
+        const MapGrid::Transmitter* source = MapGrid::findTransmitter(transmission.frequencyKHz);
+
+        if (source == nullptr || source->alternateFrequencyKHz <= 0) {
+
+            return false;
+        }
+
+        if (transmission.frequencyKHz != source->frequencyKHz) {
+            return false;
+        }
+
+        transmission.frequencyChangeAt = now + (std::max)(0.0, delaySeconds);
+
+        return true;
+    }
+
+    return false;
+}
+
+
+int SignalEnvironment::getActiveFrequencyKHz(int frequencyKHz) const {
+    for (const Transmission& transmission : transmissions) {
+
+        if (transmission.active && MapGrid::sameTransmitter(transmission.frequencyKHz, frequencyKHz)) {
+
+            return transmission.frequencyKHz;
+        }
+    }
+
+    return 0;
+}
+
+
+void SignalEnvironment::update(double now) {
+    for (Transmission& transmission : transmissions) {
+
+        if (!transmission.active) {
+            continue;
+        }
+
+        if (transmission.shutdownAt >= 0.0) {
+
+            if (now >= transmission.shutdownAt) {
+                transmission.active = false;
+            }
+
+            continue;
+        }
+
+        if (transmission.frequencyChangeAt >= 0.0 && now >= transmission.frequencyChangeAt) {
+
+            const MapGrid::Transmitter* source = MapGrid::findTransmitter(transmission.frequencyKHz);
+
+            if (source != nullptr && source->alternateFrequencyKHz > 0) {
+
+                transmission.frequencyKHz = source->alternateFrequencyKHz;
+            }
+
+            transmission.frequencyChangeAt = -1.0;
+        }
+    }
+}
 
 
 SignalReading SignalEnvironment::sample(int frequencyKHz, int bandwidthKHz) const {
@@ -21,7 +115,14 @@ SignalReading SignalEnvironment::sample(int frequencyKHz, int bandwidthKHz) cons
     );
 
     for (const Transmission& transmission : transmissions) {
-        int separationKHz = std::abs(frequencyKHz - transmission.frequencyKHz);
+
+        if (!transmission.active) {
+            continue;
+        }
+
+        int separationKHz = std::abs(
+            frequencyKHz - transmission.frequencyKHz
+        );
 
         float tuningMatch = std::clamp(
             1.0f -

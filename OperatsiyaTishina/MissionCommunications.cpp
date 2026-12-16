@@ -1,3 +1,4 @@
+#include "MapGrid.h"
 #include "MissionCommunications.h"
 
 #include <algorithm>
@@ -16,7 +17,10 @@ void MissionCommunications::onLocalBearingCaptured(const BearingCapture& capture
         missionStarted ||
         capture.postNumber != 1 ||
         capture.missionNumber != mission->number ||
-        capture.transmissionFrequencyKHz != mission->target.frequencyKHz) {
+        !MapGrid::sameTransmitter(
+            capture.transmissionFrequencyKHz,
+            mission->target.frequencyKHz
+        )) {
 
         return;
     }

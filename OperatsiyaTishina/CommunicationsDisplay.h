@@ -13,6 +13,12 @@
 
 class MissionGridReport;
 
+enum class OperationEnding {
+    None,
+    Reported,
+    Concealed
+};
+
 // Read-only, screen-space communications overlay.
 // I toggles history log. Overlay does not use mouse input.
 class CommunicationsDisplay {
@@ -22,6 +28,10 @@ public:
 
     CommunicationsDisplay(const CommunicationsDisplay&) = delete;
     CommunicationsDisplay& operator=(const CommunicationsDisplay&) = delete;
+
+    void setDiagnosticsText(const std::string& text) {
+        diagnosticsText = text;
+    }
 
     struct PrintUpdate {
         std::optional<CommunicationType> started;
@@ -39,7 +49,16 @@ public:
     void toggleLog(double now);
     void olderPage();
     void newerPage();
-    void draw(const Shader& shader, int framebufferWidth, int framebufferHeight, double now, const MissionGridReport* gridReport = nullptr) const;
+    void draw(
+        const Shader& shader,
+        int framebufferWidth,
+        int framebufferHeight,
+        double now,
+        const MissionGridReport* gridReport = nullptr,
+        bool showMainMenu = false,
+        bool pausedMenu = false,
+        OperationEnding ending = OperationEnding::None
+    ) const;
 
     bool isLogOpen() const {
         return logOpen;
@@ -66,6 +85,8 @@ private:
 
     static constexpr double notificationDurationSeconds = 10.0;
     static constexpr double minimumReadingSeconds = 3.0;
+
+    std::string diagnosticsText;
 
     void beginPrinting(
         const IncomingCommunication& message,

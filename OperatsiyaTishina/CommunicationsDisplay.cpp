@@ -391,7 +391,9 @@ void CommunicationsDisplay::newerPage() {
     }
 }
 
-void CommunicationsDisplay::draw(const Shader& shader, int width, int height, double now, const MissionGridReport* gridReport) const {
+void CommunicationsDisplay::draw(const Shader& shader, int width, int height, double now, const MissionGridReport* gridReport,
+    bool showMainMenu, bool pausedMenu, OperationEnding ending) const {
+
     if (width < 120 || height < 100) return;
     std::vector<Vertex> mesh;
     mesh.reserve(20000);
@@ -400,11 +402,150 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
     const float margin = 22.0f;
 
-    // Paper slide.
     const float logVisibility = logSlide.visibility(now);
 
 
-    if (logOpen || logVisibility > 0.001f) {
+    if (showMainMenu) {
+
+        const float w = (std::min)(
+            static_cast<float>(width) - 44.0f,
+            720.0f
+        );
+
+        const float h = (std::min)(
+            static_cast<float>(height) - 44.0f,
+            408.0f
+        );
+
+        const float x = (static_cast<float>(width) - w) * 0.5f;
+
+        const float y = (static_cast<float>(height) - h) * 0.5f;
+
+        const float menuScale = (std::min)(
+            w / 600.0f,
+            h / 340.0f
+            );
+
+        frame(mesh, x, y, w, h, width, height);
+
+        letters(
+            mesh,
+            ending != OperationEnding::None ? "SECTOR 04 / FINAL ASSESSMENT" : "DIRECTORATE OF STATE SECURITY / SECTOR 04",
+            x + 38.0f * menuScale,
+            y + 20.0f * menuScale,
+            1.8f * menuScale,
+            textMuted, width, height
+        );
+
+        rectangle(
+            mesh,
+            x + 38.0f * menuScale,
+            y + 50.0f * menuScale,
+            w - 66.0f * menuScale,
+            1.0f,
+            panelEdge, width, height
+        );
+
+        letters(
+            mesh,
+            ending != OperationEnding::None ? "OPERATION CONCLUDED" : "OPERATSIYA TISHINA",
+            x + 38.0f * menuScale,
+            y + 78.0f * menuScale,
+            4.0f * menuScale,
+            textBright, width, height
+        );
+
+        letters(
+            mesh,
+            ending == OperationEnding::Reported ? "DIRECTIVE FULFILLED" : ending == OperationEnding::Concealed ? 
+            "OPERATOR UNDER REVIEW" : pausedMenu ? "OPERATION PAUSED" : "SIGNALS INTELLIGENCE DIVISION",
+            x + 38.0f * menuScale,
+            y + 121.0f * menuScale,
+            2.0f * menuScale,
+            textMuted, width, height
+        );
+
+        // Menu options.
+        if (pausedMenu) {
+
+            const float optionScale = 2.0f * menuScale;
+
+            letters(
+                mesh,
+                ending != OperationEnding::None ? "[ENTER/ESC] MAIN MENU" : "[ENTER/ESC] RESUME",
+                x + 38.0f * menuScale,
+                y + 180.0f * menuScale,
+                optionScale,
+                textBright, width, height
+            );
+
+            letters(
+                mesh,
+                "[R] RESTART OPERATION",
+                x + 38.0f * menuScale,
+                y + 207.0f * menuScale,
+                optionScale,
+                textMuted, width, height
+            );
+
+            letters(
+                mesh,
+                "[M] MAIN MENU",
+                x + 38.0f * menuScale,
+                y + 234.0f * menuScale,
+                optionScale,
+                textMuted, width, height
+            );
+
+            letters(
+                mesh,
+                "[Q] EXIT",
+                x + 38.0f * menuScale,
+                y + 261.0f * menuScale,
+                optionScale,
+                textMuted, width, height
+            );
+        }
+        else {
+
+            letters(
+                mesh,
+                "[ENTER] BEGIN OPERATION",
+                x + 38.0f * menuScale,
+                y + 188.0f * menuScale,
+                2.5f * menuScale,
+                textBright, width, height
+            );
+
+            letters(
+                mesh,
+                "[ESC] EXIT",
+                x + 38.0f * menuScale,
+                y + 232.0f * menuScale,
+                2.5f * menuScale,
+                textMuted, width, height
+            );
+        }
+
+        rectangle(
+            mesh,
+            x + 38.0f * menuScale,
+            y + h - 48.0f * menuScale,
+            w - 66.0f * menuScale,
+            1.0f,
+            panelEdge, width, height
+        );
+
+        letters(
+            mesh,
+            "CLASSIFIED / AUTHORISED PERSONNEL ONLY",
+            x + 38.0f * menuScale,
+            y + h - 32.0f * menuScale,
+            1.8f * menuScale,
+            warning, width, height
+        );
+    }
+    else if (logOpen || logVisibility > 0.001f) {
         float w = std::min(
             static_cast<float>(width) - 2.0f * margin,
             600.0f
@@ -453,12 +594,7 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
         const std::size_t maxDescriptionLines = step >= 119.0f ? 3 : 2;
 
-        const std::size_t columns = static_cast<std::size_t>(
-                std::max(
-                    8.0f,
-                    (w - 76.0f) / (6.0f * scale)
-                )
-            );
+        const std::size_t columns = static_cast<std::size_t>(std::max(8.0f, (w - 76.0f) / (6.0f * scale)));
 
         for (std::size_t i = 0; i < count; ++i) {
             const Entry& entry = 
@@ -749,7 +885,7 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
     // Paper position-report form
     // --------------------------------------------------
 
-    if (gridReport != nullptr && gridReport->visibility(now) > 0.001f) {
+    if (!showMainMenu && gridReport != nullptr && gridReport->visibility(now) > 0.001f) {
 
         float visibility = gridReport->visibility(now);
 
@@ -827,7 +963,9 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 
         letters(
             mesh,
-            "SIX-FIGURE GRID REFERENCE",
+            gridReport->canConceal()
+            ? "[SHIFT+X] REPORT SOURCE LOST"
+            : "SIX-FIGURE GRID REFERENCE",
             x + 38, y + 192,
             scale, textMuted, width, height
         );
@@ -857,6 +995,65 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
     }
 
 
+
+    // Overlay.
+    if (!diagnosticsText.empty()) {
+
+        const float diagnosticScale = 1.5f;
+        const float lineHeight = 16.0f;
+
+        const float panelX = 12.0f;
+        const float panelY = 12.0f;
+        const float panelWidth = 330.0f;
+
+        const float panelHeight = 184.0f;
+
+        rectangle(
+            mesh,
+            panelX,
+            panelY,
+            panelWidth,
+            panelHeight,
+            panelEdge,
+            width,
+            height
+        );
+
+        float textY = panelY + 12.0f;
+
+        size_t start = 0;
+
+        while (start < diagnosticsText.size()) {
+
+            size_t end = diagnosticsText.find('\n', start);
+
+            std::string line = diagnosticsText.substr(
+                start,
+                end == std::string::npos
+                ? std::string::npos
+                : end - start
+            );
+
+            letters(
+                mesh,
+                line,
+                panelX + 12.0f,
+                textY,
+                diagnosticScale,
+                textBright,
+                width,
+                height
+            );
+
+            textY += lineHeight;
+
+            if (end == std::string::npos) {
+                break;
+            }
+
+            start = end + 1;
+        }
+    }
 
     if (mesh.empty()) return;
 

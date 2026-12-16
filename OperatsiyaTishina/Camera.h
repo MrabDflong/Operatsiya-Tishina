@@ -40,7 +40,8 @@ public:
         const aiVector3D& centre,
         float radius,
         int width,
-        int height
+        int height,
+        aiVector3D* eyePosition = nullptr
     ) const;
 
     CameraRay getMouseRay(
@@ -55,10 +56,19 @@ public:
     ) const;
 
 private:
-    // Start from the operator's seated viewpoint.
+    // Camera modes.
     bool debugOrbit = false;
+    bool freeMovement = false;
+
     bool previousF1 = false;
+    bool previousF3 = false;
+
     bool mouseInitialised = false;
+
+    // Height
+    static constexpr float standingHeight = 1.95f;
+
+    aiVector3D standingPosition{ 0.0f, standingHeight, 1.69f };
 
     double previousMouseX = 0.0;
     double previousMouseY = 0.0;

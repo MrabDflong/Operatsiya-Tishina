@@ -19,8 +19,26 @@ struct PickResult {
     float distance = 0.0f;
 };
 
+struct PickingStatistics {
+    double elapsedMs = 0.0;
+
+    size_t meshesTested = 0;
+    size_t meshesRejected = 0;
+
+    size_t trianglesTested = 0;
+    size_t trianglesAvailable = 0;
+};
+
 class Model {
 public:
+
+
+    static constexpr const char* deskLampBulbName = "Lamp \xE2\x80\xA2 opal bulb";
+
+    static constexpr const char* mapLampBulbName = "Lamp2 \xE2\x80\xA2 Bulb";
+
+    static constexpr const char* mapLampBulbMaterialName = "Lamp \xE2\x80\xA2 tungsten bulb.001";
+
     explicit Model(const std::string& path);
     ~Model();
 
@@ -33,6 +51,18 @@ public:
         const Shader* playbackShader = nullptr,
         const Shader* bearingsShader = nullptr
     ) const;
+
+
+    static void setPickingDiagnostics(bool enabled) {
+        pickingDiagnosticsEnabled = enabled;
+        lastPickingStatistics = {};
+    }
+
+    static const PickingStatistics& getPickingStatistics() {
+        return lastPickingStatistics;
+    }
+
+
 
     // Set visual rotation of radio tuning knob.
     void setTuningRotation(float degrees);
@@ -61,7 +91,8 @@ public:
     // Find centre of a named object or group of similarly named meshes.
     std::optional<aiVector3D> objectCentre(
         const std::string& name,
-        bool includeNumberedVariants = false
+        bool includeNumberedVariants = false,
+        const std::string& materialName = ""
     ) const;
 
     aiVector3D centre() const;
@@ -77,12 +108,18 @@ private:
 
         GLsizei indexCount = 0;
         std::string name;
+        std::string materialName;
 
         float colour[3] = { 0.67f, 0.72f, 0.69f };
 
         // CPU-side geometry used for mouse picking.
         std::vector<aiVector3D> positions;
         std::vector<unsigned int> indices;
+
+
+        aiVector3D pickingBoundsMin{};
+        aiVector3D pickingBoundsMax{};
+
     };
 
     std::vector<Mesh> meshes;
@@ -121,6 +158,12 @@ private:
     bool bandwidthPivotReady = false;
 
     float bandwidthAngleRadians = 0.0f;
+
+
+
+    inline static bool pickingDiagnosticsEnabled = false;
+
+    inline static PickingStatistics lastPickingStatistics{};
 
 
     // Store each loaded image once.

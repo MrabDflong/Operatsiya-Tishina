@@ -69,6 +69,18 @@ RadioAudio::~RadioAudio() {
     }
 }
 
+void RadioAudio::setPaused(bool paused) {
+    if (!deviceReady) {
+        return;
+    }
+
+    const ma_result result = paused ? ma_device_stop(&device) : ma_device_start(&device);
+
+    if (result != MA_SUCCESS) {
+        std::cerr << "Failed to change audio pause state.\n";
+    }
+}
+
 void RadioAudio::loadVoice(int frequencyKHz, const char* path) {
     VoiceClip clip{ frequencyKHz, {} };
 

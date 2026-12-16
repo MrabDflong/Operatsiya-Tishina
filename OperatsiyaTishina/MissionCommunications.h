@@ -27,6 +27,12 @@ struct IncomingCommunication {
 
     std::optional<BearingCapture> bearing;
     std::optional<DistanceCapture> distance;
+
+    bool advancesMission = false;
+
+    bool finalHelpPlea = false;
+
+    bool concludesGame = false;
 };
 
 class MissionCommunications {

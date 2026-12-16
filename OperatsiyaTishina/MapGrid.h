@@ -19,6 +19,10 @@ namespace MapGrid {
     struct Transmitter {
         int frequencyKHz;
         Position position;
+
+        int sourceId = 0;
+
+        int alternateFrequencyKHz = 0;
     };
 
     // Reference positions read from Sector 04 map.
@@ -29,16 +33,23 @@ namespace MapGrid {
     } };
 
     // Simulated transmitter positions.
-    inline constexpr std::array<Transmitter, 4> transmitters{ {
-        { 6532,  { 15.3f, 44.3f } },
-        { 6570,  { 18.6f, 42.4f } },
-        { 8425,  { 14.2f, 46.6f } },
-        { 10900, { 21.4f, 46.4f } }
+    inline constexpr std::array<Transmitter, 5> transmitters{ {
+        // Primary frequency, position, source ID, alternate frequency.
+        { 6532,  { 15.3f, 44.3f }, 1, 0 },
+        { 6570,  { 18.6f, 42.4f }, 2, 0 },
+        { 8425,  { 14.2f, 46.6f }, 3, 0 },
+        { 10900, { 21.4f, 46.4f }, 4, 0 },
+        { 9327,  { 18.5f, 43.5f }, 5, 9742 }
     } };
 
     inline const Transmitter* findTransmitter(int frequencyKHz) {
+        if (frequencyKHz <= 0) {
+            return nullptr;
+        }
+
         for (const Transmitter& transmitter : transmitters) {
-            if (transmitter.frequencyKHz == frequencyKHz) {
+            if (transmitter.frequencyKHz == frequencyKHz || transmitter.alternateFrequencyKHz == frequencyKHz) {
+
                 return &transmitter;
             }
         }
@@ -46,7 +57,14 @@ namespace MapGrid {
         return nullptr;
     }
 
-    // Calculate bearing clockwise from North. (North = 0, East = 90, South = 180, West = 270)
+    inline bool sameTransmitter(int firstFrequencyKHz, int secondFrequencyKHz) {
+        const Transmitter* first = findTransmitter(firstFrequencyKHz);
+
+        const Transmitter* second = findTransmitter(secondFrequencyKHz);
+
+        return first != nullptr && second != nullptr && first->sourceId == second->sourceId;
+    }
+
     inline float bearingDegrees(const Position& observer, const Position& target) {
         constexpr float pi = 3.14159265358979323846f;
 
