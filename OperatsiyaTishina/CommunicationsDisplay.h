@@ -26,6 +26,15 @@ public:
     CommunicationsDisplay();
     ~CommunicationsDisplay();
 
+    static constexpr int fieldManualPageCount = 8;
+
+    void drawFieldManual(
+        const Shader& shader,
+        int width,
+        int height,
+        int page
+    ) const;
+
     CommunicationsDisplay(const CommunicationsDisplay&) = delete;
     CommunicationsDisplay& operator=(const CommunicationsDisplay&) = delete;
 

@@ -134,7 +134,7 @@ int main() {
 			std::cout << "Drawable meshes: " << room.meshCount() << '\n';
 
 
-			
+
 			// --------------------------------------------------
 			// Plotting map and instrument setup
 			// --------------------------------------------------
@@ -231,7 +231,7 @@ int main() {
 
 			rulerTool.setRotationPivot(
 				0.0f,
-				rulerFootprint.minZ
+				rulerFootprint.minZ - 0.00075f / instrumentScale
 			);
 
 			PlottingTool protractorTool(
@@ -260,7 +260,7 @@ int main() {
 				-0.32f
 			);
 
-			constexpr float compassScale = 1.45f;
+			constexpr float compassScale = 2.0f;
 
 			DrawingCompass compassTool(
 				compass,
@@ -480,6 +480,15 @@ int main() {
 
 				bool previousM = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
 
+				// -1 means field manual closed.
+				int manualPage = -1;
+
+				bool previousH = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
+
+				bool previousManualLeft = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
+
+				bool previousManualRight = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
+
 				while (!glfwWindowShouldClose(window)) {
 
 					glfwPollEvents();
@@ -496,9 +505,83 @@ int main() {
 
 					bool mPressed = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
 
-					if ((enterPressed && !previousEnter) || (paused && escapePressed && !previousEscape)) {
+					// --------------------------------------------------
+					// Operator field manual controls
+					// --------------------------------------------------
 
-						if (ending != OperationEnding::None) {
+					bool hPressed = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
+
+					bool manualLeftPressed = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
+
+					bool manualRightPressed = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
+
+					// Prevent normal menu actions whilst reading manual.
+					bool manualInput = manualPage >= 0;
+
+					if (ending == OperationEnding::None) {
+
+						if (hPressed && !previousH) {
+
+							manualPage = manualPage >= 0 ? -1 : 0;
+
+							manualInput = true;
+						}
+						else if (manualPage >= 0) {
+
+							if (escapePressed && !previousEscape) {
+								manualPage = -1;
+							}
+							else if (manualLeftPressed && !previousManualLeft) {
+
+								manualPage = (std::max)(0, manualPage - 1);
+							}
+							else if (manualRightPressed && !previousManualRight) {
+
+								manualPage = (std::min)(
+									CommunicationsDisplay::fieldManualPageCount - 1,
+									manualPage + 1
+									);
+							}
+						}
+					}
+
+					previousH = hPressed;
+					previousManualLeft = manualLeftPressed;
+					previousManualRight = manualRightPressed;
+
+					// Only process ordinary menu inputs if the manual is closed.
+					if (!manualInput) {
+
+						if ((enterPressed && !previousEnter) || (paused && escapePressed && !previousEscape)) {
+
+							if (ending != OperationEnding::None) {
+
+								restartRequested = true;
+								startImmediately = false;
+
+								return false;
+							}
+
+
+							return true;
+						}
+
+						if ((!paused && escapePressed && !previousEscape) || (paused && qPressed && !previousQ)) {
+
+							glfwSetWindowShouldClose(window, GLFW_TRUE);
+
+							return false;
+						}
+
+						if (paused && rPressed && !previousR) {
+
+							restartRequested = true;
+							startImmediately = true;
+
+							return false;
+						}
+
+						if (paused && mPressed && !previousM) {
 
 							restartRequested = true;
 							startImmediately = false;
@@ -506,31 +589,7 @@ int main() {
 							return false;
 						}
 
-						return true;
-					}
-
-					if ((!paused && escapePressed && !previousEscape) || (paused && qPressed && !previousQ)) {
-
-						glfwSetWindowShouldClose(window, GLFW_TRUE);
-
-						return false;
-					}
-
-					if (paused && rPressed && !previousR) {
-
-						restartRequested = true;
-						startImmediately = true;
-
-						return false;
-					}
-
-					if (paused && mPressed && !previousM) {
-
-						restartRequested = true;
-						startImmediately = false;
-
-						return false;
-					}
+					} // End of normal menu inputs.
 
 					previousEnter = enterPressed;
 					previousEscape = escapePressed;
@@ -555,26 +614,51 @@ int main() {
 
 						glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-						communicationsDisplay.draw(
-							communicationsShader,
-							menuWidth,
-							menuHeight,
-							glfwGetTime(),
-							nullptr,
-							true,
-							paused,
-							ending
-						);
+						if (manualPage >= 0) {
+
+							communicationsDisplay.drawFieldManual(
+								communicationsShader,
+								menuWidth,
+								menuHeight,
+								manualPage
+							);
+						}
+						else {
+
+							communicationsDisplay.draw(
+								communicationsShader,
+								menuWidth,
+								menuHeight,
+								glfwGetTime(),
+								nullptr,
+								true,
+								paused,
+								ending
+							);
+
+							// Display the manual shortcut on normal operation menus.
+							if (ending == OperationEnding::None) {
+
+								communicationsDisplay.drawFieldManual(
+									communicationsShader,
+									menuWidth,
+									menuHeight,
+									-1
+								);
+							}
+						}
 
 						glfwSwapBuffers(window);
 					}
 					else {
 						glfwWaitEventsTimeout(0.05);
 					}
-				}
+
+
+				} // End of while loop.
 
 				return false;
-				};
+			};
 
 			radioAudio.update(SignalReading{}, 0);
 
@@ -638,10 +722,6 @@ int main() {
 
 			bool endingMessagesQueued = false;
 			bool gameConcluded = false;
-
-			double gameConcludedAt = -1.0;
-
-			constexpr double endingReadingTime = 10.0;
 
 			// Track mouse dragging on the radio's tuning knob.
 			bool draggingTuningKnob = false;
@@ -739,6 +819,26 @@ int main() {
 
 				if (escapePressed && !previousEscapePressed) {
 
+					if (gameConcluded) {
+
+						const OperationEnding ending =
+							finalDecision == FinalDecision::Reported
+							? OperationEnding::Reported
+							: OperationEnding::Concealed;
+
+						glfwSetInputMode(
+							window,
+							GLFW_CURSOR,
+							GLFW_CURSOR_NORMAL
+						);
+
+						radioAudio.setPaused(true);
+
+						showOperationMenu(true, ending);
+
+						break;
+					}
+
 					const double pausedAt = glfwGetTime();
 
 					glfwSetInputMode(
@@ -774,17 +874,6 @@ int main() {
 				previousEscapePressed = escapePressed;
 
 				double currentTime = glfwGetTime();
-
-				if (gameConcluded && currentTime >= gameConcludedAt + endingReadingTime) {
-
-					const OperationEnding ending = finalDecision == FinalDecision::Reported ? OperationEnding::Reported : OperationEnding::Concealed;
-
-					radioAudio.setPaused(true);
-
-					showOperationMenu(true, ending);
-
-					break;
-				}
 
 				float deltaTime = static_cast<float>(currentTime - previousTime);
 
@@ -2866,7 +2955,9 @@ int main() {
 
 							conclusion.text =
 								"DIRECTOR. PRIVATE QUARTERS AND SPECIAL "
-								"RATIONS RENEWED. SHIFT COMPLETE.";
+								"RATIONS RENEWED. SHIFT COMPLETE. "
+								"[I] REVIEW COMMUNICATIONS. "
+								"[ESC] FINISH OPERATION.";
 						}
 						else {
 
@@ -2876,7 +2967,9 @@ int main() {
 
 							conclusion.text =
 								"DIRECTOR. PRIVATE QUARTERS AND SPECIAL "
-								"RATIONS SUSPENDED. AWAIT REVIEW.";
+								"RATIONS SUSPENDED. AWAIT REVIEW. "
+								"[I] REVIEW COMMUNICATIONS. "
+								"[ESC] FINISH OPERATION.";
 						}
 
 						communicationsDisplay.receive(outcome);
@@ -2952,9 +3045,9 @@ int main() {
 						if (message.concludesGame && !gameConcluded) {
 							gameConcluded = true;
 
-							gameConcludedAt = currentTime;
-
-							std::cout << "End of operation.\n";
+							std::cout
+								<< "Operation concluded. Review communications with I. "
+								<< "Press Escape to view the ending.\n";
 						}
 
 						std::cout << "Incoming: " << message.sender << " | " << message.text << '\n';
@@ -3277,24 +3370,24 @@ int main() {
 
 							auto hasMeasurement = [&](int postNumber) {
 
-								return std::any_of( intelligenceLog.begin(),
+								return std::any_of(intelligenceLog.begin(),
 									intelligenceLog.end(), [&](const IntelligenceCapture& capture) {
 
-										
+
 										if (postNumber == 1 && !std::holds_alternative<BearingCapture>(capture)) {
 
 											return false;
 										}
 
-										return std::visit( [&](const auto& measurement) {
+										return std::visit([&](const auto& measurement) {
 
 											return measurement.missionNumber == reportMission->number && measurement.postNumber == postNumber && MapGrid::sameTransmitter(
 												measurement.transmissionFrequencyKHz,
 												reportMission->target.frequencyKHz
 											);
-										}, capture);
+											}, capture);
 									});
-							};
+								};
 
 							bool remoteReady = true;
 
@@ -3367,8 +3460,8 @@ int main() {
 
 							const double triangleReduction =
 								picking.trianglesAvailable > 0 ? 100.0 * (1.0 -
-								static_cast<double>(picking.trianglesTested) /
-								picking.trianglesAvailable) : 0.0;
+									static_cast<double>(picking.trianglesTested) /
+									picking.trianglesAvailable) : 0.0;
 
 							std::ostringstream diagnostics;
 
@@ -3418,15 +3511,15 @@ int main() {
 					}
 
 				}
-				
+
 				glfwPollEvents();
-			} 
+			}
 
 			glfwSetScrollCallback(window, nullptr);
 			glfwSetWindowUserPointer(window, nullptr);
 
-		} 
-	} 
+		}
+	}
 	catch (const std::exception& error) {
 		std::cerr << "Error: " << error.what() << '\n';
 		result = 1;

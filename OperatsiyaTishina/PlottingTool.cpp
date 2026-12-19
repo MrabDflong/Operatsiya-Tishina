@@ -188,7 +188,7 @@ bool PlottingTool::snapToGraduatedArc(const aiVector3D& mapPoint, aiVector3D& sn
     float snappedAngle = std::round(cursorAngle / halfDegree) * halfDegree;
 
 
-    constexpr float clearance = 0.0015f;
+    constexpr float clearance = 0.0009f;
 
     float markRadius = radiusLocal + clearance / scale;
 

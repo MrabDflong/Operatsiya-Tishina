@@ -55,7 +55,7 @@ void DrawingCompass::setNeedlePosition(float east, float north) {
 void DrawingCompass::setOpeningDegrees(float degrees) {
     openingDegrees = std::clamp(
         degrees,
-        10.0f,
+        3.0f,
         130.0f
     );
 
