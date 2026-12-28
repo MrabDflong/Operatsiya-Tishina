@@ -448,6 +448,7 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 			);
 		}
 
+
 		rectangle(
 			mesh,
 			x + 38.0f * menuScale,
