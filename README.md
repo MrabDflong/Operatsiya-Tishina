@@ -1,4 +1,76 @@
+# Operatsiya Tishina (Операция «Тишина»)
+
+A narrative-driven radio interception and direction-finding game
+set within a fictional authoritarian state.
+
+Developed by Roman Grixti for COMP3016 CW2.
+
+## System Requirements
+
+- 64-bit Windows 10 or 11
+- OpenGL 4.3-compatible graphics hardware and drivers
+
+## Build Requirements
+
+- Visual Studio 2022
+- Desktop development with C++ workload
+- MSVC v143 build tools
+- Windows SDK
+- C++17
+- vcpkg
+
+## Dependencies
+
+| Library | Tested version |
+|---|---|
+| GLFW | 3.5.1 |
+| GLAD | 0.1.36 |
+| Assimp | 6.0.6 |
+| irrKlang | 1.6.0 |
+
+Development vcpkg repository revision:
+`93ad765c7b66ab9ce97469ec23a90b15c3a14ee5`
+
+Windows Imaging Component (WIC) is used for image decoding.
+
+## Building from Source
+
+### Install vcpkg Dependencies
+
+Using PowerShell from the standalone vcpkg installation directory:
+
+```powershell
+.\vcpkg.exe install glfw3:x64-windows "glad[gl-api-43]:x64-windows" assimp:x64-windows
+.\vcpkg.exe integrate install
+```
+
+### Compile the Project
+
+1. Open `OperatsiyaTishina.sln` in Visual Studio 2022.
+2. Select the Release configuration and x64 platform.
+3. Select Build > Rebuild Solution.
+4. Run the application using Ctrl + F5.
+
+irrKlang is configured through relative project paths.
+Its runtime DLL is copied to the output directory automatically
+during compilation.
+
+The application requires the accompanying Assets and Shaders
+directories. Preserve the supplied directory structure.
+
 ## Controls
+
+### Menu
+
+| Input | Action |
+|---|---|
+| Enter | Start or resume operation |
+| Escape | Pause or resume operation |
+| H | Open or close the operator field manual |
+| Left / Right Arrow | Navigate field manual pages |
+| R | Restart operation from the pause menu |
+| M | Return to the main menu from the pause menu |
+| Q | Quit from the pause menu |
 
 ### Camera and Navigation
 
@@ -12,8 +84,8 @@
 | 3 | Focus on the direction-finding CRT |
 | 4 | Focus on the plotting map |
 | Right-click | Close the active map document, deselect an instrument or return to the previous camera view |
-| Escape | Exit the current focus view; exit the game from the non-focused view |
-| F1 | Toggle free camera mode |
+| Escape | Open the pause menu |
+| W / A / S / D | Move around the listening room |
 
 ### Radio Receiver
 
@@ -57,7 +129,7 @@ The lower-right CRT displays the direction-finding radar. Captured bearings are 
 | Left-click map / 4 | Focus on the plotting map |
 | Mouse wheel | Zoom in / out |
 | Middle-click + drag | Pan around the map |
-| Escape | Exit the map focus view |
+| Right-click | Return to the previous camera view when no instrument or document is active |
 
 ### Plotting Instruments
 
@@ -163,7 +235,7 @@ The first three digits of a grid reference represent the easting and the final t
 
 Each mission begins with an operational directive specifying a frequency search range. The player must recover the voice interception, capture a local bearing, receive the required supporting intelligence and manually determine the estimated transmitter position.
 
-Headquarters validates the submitted coordinates against the mission's acceptance radius and required intelligence. Required remote reports must have finished printing before the position report can be accepted. Drawing particular lines or circles, opening the notebook and acknowledging individual messages are not mandatory for report acceptance.
+Headquarters validates the submitted coordinates against a mission-specific acceptance polygon, with an additional 100-metre plotting tolerance. Required intelligence must also have been collected. Remote reports must have finished printing before the position report can be accepted. Drawing particular lines or circles, opening the notebook and acknowledging individual messages are not mandatory for report acceptance.
 
 An accepted position report completes the current mission and allows the next operational directive to arrive. Incorrect or incomplete reports can be corrected and resubmitted.
 
@@ -171,10 +243,12 @@ An accepted position report completes the current mission and allows the next op
 
 | Input | Action |
 |---|---|
-| F1 | Toggle debug camera mode |
+| F1 | Toggle debug orbit camera |
+| F3 | Toggle unrestricted testing movement when in the standing view |
+| F4 | Toggle performance testing with VSync disabled during testing |
 
 The Visual Studio debug console also displays information such as radio frequency, signal strength, reception clarity, recording status, captured bearings, plotting instrument interactions, incoming communications and mission progress.
 
 ---
 
-**Note:** Controls are still subject to change as the game is developed. Ruler-assisted straight-line drawing, protractor marking, the drawing compass, intelligence logging and government position reporting are now implemented.
+
