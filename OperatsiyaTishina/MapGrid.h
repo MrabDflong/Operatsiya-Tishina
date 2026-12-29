@@ -25,6 +25,7 @@ namespace MapGrid {
         int alternateFrequencyKHz = 0;
     };
 
+
     // Reference positions read from Sector 04 map.
     inline constexpr std::array<ListeningPost, 3> listeningPosts{ {
         { 1, { 11.7f, 45.8f } }, // RP-01
