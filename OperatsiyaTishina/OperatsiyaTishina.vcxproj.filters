@@ -204,5 +204,8 @@
     <ClInclude Include="DrawingCompass.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="RadioStreamTest.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

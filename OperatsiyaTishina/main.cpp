@@ -39,6 +39,12 @@
 #include <sstream>
 
 
+
+
+
+
+
+
 // Correct locations:
 // 01: 153443
 // 02: 142466
@@ -50,6 +56,7 @@
 
 
 int main() {
+
 	if (!glfwInit()) {
 		std::cerr << "Failed to initialise GLFW.\n";
 		return 1;
@@ -492,6 +499,8 @@ int main() {
 				while (!glfwWindowShouldClose(window)) {
 
 					glfwPollEvents();
+
+					radioAudio.updateEngine();
 
 					bool enterPressed =
 						glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS ||

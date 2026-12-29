@@ -5,11 +5,260 @@
 #include <cmath>
 #include <iostream>
 #include <utility>
+#include <chrono>
+#include <string>
+
+#include <string_view>
 
 namespace {
     constexpr float pi = 3.14159265358979323846f;
     constexpr float sampleRate = 48000.0f;
+
+    // Experimental audio threading switch. So far, single-threaded (true) seems much better for latency.
+    constexpr bool singleThreadedAudio = true;
+
+    constexpr std::array<float, 6> voiceCutoffs{
+        350.0f,
+        500.0f,
+        650.0f,
+        800.0f,
+        950.0f,
+        3400.0f
+    };
+
+    constexpr std::array<float, 4> toneFrequencies{
+        560.0f,
+        730.0f,
+        880.0f,
+        1040.0f
+    };
+
+    irrklang::ISoundSource* createBufferedSource(irrklang::ISoundEngine* engine, const std::vector<float>& samples, const char* name) {
+        if (!engine || samples.empty()) {
+            return nullptr;
+        }
+
+        std::vector<irrklang::ik_s16> pcm(samples.size());
+
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            pcm[i] = static_cast<irrklang::ik_s16>(
+                std::lround(std::clamp(samples[i], -1.0f, 1.0f) * 32767.0f)
+            );
+        }
+
+        irrklang::SAudioStreamFormat format{};
+
+        format.ChannelCount = 1;
+        format.FrameCount = static_cast<irrklang::ik_s32>(pcm.size());
+
+        format.SampleRate = 48000;
+        format.SampleFormat = irrklang::ESF_S16;
+
+        auto* source = engine->addSoundSourceFromPCMData(
+            pcm.data(),
+            static_cast<irrklang::ik_s32>(pcm.size() * sizeof(irrklang::ik_s16)),
+            name,
+            format,
+            true
+        );
+
+        if (source) {
+            source->setStreamMode(irrklang::ESM_NO_STREAMING);
+
+            source->setForcedStreamingThreshold(-1);
+        }
+
+        return source;
+    }
+
+    irrklang::ISound* startSilentLoop(irrklang::ISoundEngine* engine, irrklang::ISoundSource* source,bool paused) {
+        if (!source) {
+            return nullptr;
+        }
+
+        auto* sound = engine->play2D(
+            source,
+            true,
+            true,
+            true
+        );
+
+        if (sound) {
+            sound->setVolume(0.0f);
+            sound->setIsPaused(paused);
+        }
+
+        return sound;
+    }
+
+    void stopSound(irrklang::ISound*& sound) {
+        if (sound) {
+            sound->stop();
+            sound->drop();
+
+            sound = nullptr;
+        }
+    }
+
+    void setLayerVolume(irrklang::ISound* sound, float volume, float& previous) {
+        volume = std::clamp(volume, 0.0f, 1.0f);
+
+        if (sound && volume != previous) {
+            sound->setVolume(volume);
+
+            previous = volume;
+        }
+    }
+
+    std::vector<float> makeRadioNoise() {
+        std::vector<float> samples(static_cast<std::size_t>(sampleRate) * 4);
+
+        std::uint32_t state = 123456789u;
+
+        for (float& sample : samples) {
+            state = state * 1664525u + 1013904223u;
+
+            sample = static_cast<float>(state >> 8) / 8388608.0f - 1.0f;
+        }
+
+        return samples;
+    }
+
+    std::vector<float> makeRadioTone(float frequency) {
+        std::vector<float> samples(static_cast<std::size_t>(sampleRate * 1.5f));
+
+        float gate = 0.0f;
+
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const float time = static_cast<float>(i) / sampleRate;
+
+            const float desiredGate = (time < 0.30f || (time >= 0.48f && time < 0.78f)) ? 1.0f : 0.0f;
+
+            gate += (desiredGate - gate) * 0.002f;
+
+            const float phase = 2.0f * pi * frequency * time;
+
+            samples[i] = (
+                std::sin(phase) + 0.25f * 
+                std::sin(phase * 3.0f)) * gate / 1.25f;
+        }
+
+        return samples;
+    }
+
+    std::vector<float> filterVoice(const std::vector<float>& input, float cutoff) {
+        std::vector<float> result(input.size());
+
+        const float coefficient = (2.0f * pi * cutoff) / (sampleRate + 2.0f * pi * cutoff);
+
+        float state = 0.0f;
+
+        // Warm up filter before processing loop.
+        const std::size_t warmup = (std::min)(input.size(), std::size_t{ 4096 });
+
+        for (std::size_t i = input.size() - warmup; i < input.size(); ++i) {
+            state += coefficient * (input[i] - state);
+        }
+
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            state += coefficient * (input[i] - state);
+
+            result[i] = state;
+        }
+
+        return result;
+    }
 }
+
+
+// Provide existing radio mixer to irrKlang.
+class RadioAudio::LiveAudioStream : public irrklang::IAudioStream {
+public:
+    explicit LiveAudioStream(RadioAudio& audio) : audio(audio) {}
+
+    irrklang::SAudioStreamFormat getFormat() override {
+        irrklang::SAudioStreamFormat format{};
+
+        format.ChannelCount = 2;
+        format.FrameCount = -1;
+        format.SampleRate = RadioAudio::captureSampleRate;
+        format.SampleFormat = irrklang::ESF_S16;
+
+        return format;
+    }
+
+    bool setPosition(irrklang::ik_s32 position) override {
+        return position == 0;
+    }
+
+    bool getIsSeekingSupported() override {
+        return false;
+    }
+
+    irrklang::ik_s32 readFrames(void* target, irrklang::ik_s32 frameCount) override {
+
+        if (!target || frameCount <= 0) {
+            return 0;
+        }
+
+        auto* output = static_cast<irrklang::ik_s16*>(target);
+
+        constexpr std::uint32_t chunkSize = 2048;
+
+        std::array<float, chunkSize * 2> buffer{};
+
+        std::uint32_t remaining = static_cast<std::uint32_t>(frameCount);
+
+        std::uint32_t written = 0;
+
+        while (remaining > 0) {
+            const std::uint32_t frames = (std::min)(remaining, chunkSize);
+
+            // Use existing procedural audio generator.
+            audio.generateSamples(buffer.data(), frames);
+
+            // Convert floating-point samples to signed 16-bit PCM.
+            for (std::uint32_t i = 0; i < frames * 2; ++i) {
+                const float sample = std::clamp(
+                    buffer[i],
+                    -1.0f,
+                    1.0f
+                );
+
+                output[written * 2 + i] = static_cast<irrklang::ik_s16>(std::lround(sample * 32767.0f));
+            }
+
+            written += frames;
+            remaining -= frames;
+        }
+
+        return frameCount;
+    }
+
+private:
+    RadioAudio& audio;
+};
+
+
+// Allow irrKlang to recognise virtual radio stream.
+class RadioAudio::LiveAudioStreamLoader : public irrklang::IAudioStreamLoader {
+public:
+    explicit LiveAudioStreamLoader(RadioAudio& audio) : audio(audio) {}
+
+    bool isALoadableFileExtension(const irrklang::ik_c8* fileName) override {
+
+        return fileName && std::string_view(fileName) == "radio-mix.live";
+    }
+
+    irrklang::IAudioStream* createAudioStream(irrklang::IFileReader* file) override {
+
+        return new LiveAudioStream(audio);
+    }
+
+private:
+    RadioAudio& audio;
+};
+
 
 RadioAudio::RadioAudio(const std::vector<MissionDefinition>& missions) {
 
@@ -37,48 +286,130 @@ RadioAudio::RadioAudio(const std::vector<MissionDefinition>& missions) {
     // Temporary AI background music.
     loadBackgroundMusic("../Assets/Audio/Sector_04_The_Late_Watch_Chamber.wav");
 
-    ma_device_config config = ma_device_config_init(ma_device_type_playback);
+    //audioEngine = irrklang::createIrrKlangDevice();
 
-    config.playback.format = ma_format_f32;
-    config.playback.channels = 2;
-    config.sampleRate = static_cast<ma_uint32>(sampleRate);
+    //audioEngine = irrklang::createIrrKlangDevice(irrklang::ESOD_WIN_MM);
 
-    config.dataCallback = RadioAudio::dataCallback;
-    config.pUserData = this;
+    //audioEngine = irrklang::createIrrKlangDevice(irrklang::ESOD_DIRECT_SOUND_8);
 
-    if (ma_device_init(nullptr, &config, &device) != MA_SUCCESS) {
-        std::cerr << "Warning: Could not initialise radio audio.\n";
+    const int engineOptions = singleThreadedAudio ? (irrklang::ESEO_DEFAULT_OPTIONS & ~irrklang::ESEO_MULTI_THREADED) : irrklang::ESEO_DEFAULT_OPTIONS;
+
+    audioEngine = irrklang::createIrrKlangDevice(irrklang::ESOD_DIRECT_SOUND_8, engineOptions);
+
+    if (!audioEngine) {
+        std::cerr << "Warning: Could not initialise irrKlang.\n";
         return;
     }
 
-    if (ma_device_start(&device) != MA_SUCCESS) {
-        std::cerr << "Warning: Could not start radio audio.\n";
+    nativeRadioReady = initialiseNativeRadio();
 
-        ma_device_uninit(&device);
+    if (!nativeRadioReady) {
+        stopNativeRadio();
+
+        std::cerr
+            << "Warning: Native radio layers unavailable; "
+            << "using procedural radio.\n";
+    }
+
+    // Register procedural stream for recording and background music.
+    auto* loader = new LiveAudioStreamLoader(*this);
+
+    audioEngine->registerAudioStreamLoader(loader);
+
+    loader->drop();
+
+    // Identify virtual sound source.
+    char dummy = 0;
+
+    auto* source = audioEngine->addSoundSourceFromMemory(
+        &dummy,
+        1,
+        "radio-mix.live",
+        true
+    );
+
+    if (!source) {
+        std::cerr << "Warning: Could not create radio audio stream.\n";
+
+        stopNativeRadio();
+
+        audioEngine->drop();
+        audioEngine = nullptr;
+
         return;
     }
+
+    source->setStreamMode(irrklang::ESM_STREAMING);
+
+    liveSound = audioEngine->play2D(
+        source,
+        false,
+        false,
+        true
+    );
+
+    if (!liveSound) {
+        std::cerr << "Warning: Could not start radio audio stream.\n";
+
+        stopNativeRadio();
+
+        audioEngine->drop();
+        audioEngine = nullptr;
+
+        return;
+    }
+
+    routineNotificationSource = createBufferedSource(
+        audioEngine,
+        notificationSamples,
+        "routine-notification"
+    );
+
+    unknownNotificationSource = createBufferedSource(
+        audioEngine,
+        unknownNotificationSamples,
+        "unknown-notification"
+    );
 
     deviceReady = true;
 
-    std::cout << "Radio audio initialised.\n";
+    std::cout << "Radio audio initialised using irrKlang (" << (nativeRadioReady ? "native radio layers" : "procedural fallback") << ").\n";
 }
 
 RadioAudio::~RadioAudio() {
-    if (deviceReady) {
-        ma_device_uninit(&device);
+    deviceReady = false;
+
+    if (notificationSound) {
+        notificationSound->stop();
+        notificationSound->drop();
+
+        notificationSound = nullptr;
+    }
+
+    if (liveSound) {
+        liveSound->stop();
+        liveSound->drop();
+
+        liveSound = nullptr;
+    }
+
+    stopNativeRadio();
+
+    if (audioEngine) {
+        audioEngine->drop();
+
+        audioEngine = nullptr;
     }
 }
 
 void RadioAudio::setPaused(bool paused) {
-    if (!deviceReady) {
+    this->paused = paused;
+
+    if (!deviceReady || !audioEngine) {
         return;
     }
 
-    const ma_result result = paused ? ma_device_stop(&device) : ma_device_start(&device);
-
-    if (result != MA_SUCCESS) {
-        std::cerr << "Failed to change audio pause state.\n";
-    }
+    audioEngine->setAllSoundsPaused(paused);
 }
 
 void RadioAudio::loadVoice(int frequencyKHz, const char* path) {
@@ -253,6 +584,280 @@ void RadioAudio::loadBackgroundMusic(const char* path) {
 }
 
 
+bool RadioAudio::initialiseNativeRadio() {
+    static_assert(voiceVariantCount == voiceCutoffs.size());
+    static_assert(toneCount == toneFrequencies.size());
+
+    // Radio static.
+    auto* noiseSource = createBufferedSource(
+        audioEngine,
+        makeRadioNoise(),
+        "radio-native-noise"
+    );
+
+    nativeNoiseSound = startSilentLoop(
+        audioEngine,
+        noiseSource,
+        paused
+    );
+
+    if (!nativeNoiseSound) {
+        return false;
+    }
+
+    // Station test tones.
+    for (std::size_t i = 0; i < toneFrequencies.size(); ++i) {
+        const std::string name = "radio-native-tone-" + std::to_string(i);
+
+        auto* source = createBufferedSource(
+            audioEngine,
+            makeRadioTone(toneFrequencies[i]),
+            name.c_str()
+        );
+
+        nativeToneSounds[i] = startSilentLoop(
+            audioEngine,
+            source,
+            paused
+        );
+
+        if (!nativeToneSounds[i]) {
+            return false;
+        }
+    }
+
+    // Preprocess voice transmissions.
+    for (const VoiceClip& clip : voiceClips) {
+        NativeVoiceClip nativeClip;
+
+        nativeClip.frequencyKHz = clip.frequencyKHz;
+
+        for (std::size_t i = 0; i < voiceCutoffs.size(); ++i) {
+            const std::string name =
+                "radio-native-voice-" +
+                std::to_string(clip.frequencyKHz) +
+                "-" +
+                std::to_string(i);
+
+            nativeClip.sources[i] = createBufferedSource(
+                audioEngine,
+                filterVoice(clip.samples, voiceCutoffs[i]),
+                name.c_str()
+            );
+
+            if (!nativeClip.sources[i]) {
+                return false;
+            }
+        }
+
+        nativeVoiceClips.push_back(nativeClip);
+    }
+
+    return true;
+}
+
+void RadioAudio::stopNativeRadio() {
+    stopSound(nativeNoiseSound);
+
+    for (auto*& sound : nativeToneSounds) {
+        stopSound(sound);
+    }
+
+    for (auto*& sound : nativeVoiceSounds) {
+        stopSound(sound);
+    }
+}
+
+void RadioAudio::startNativeVoice(int frequencyKHz) {
+    nativeVoiceVolumes.fill(0.0f);
+
+    for (auto*& sound : nativeVoiceSounds) {
+        stopSound(sound);
+    }
+
+    if (frequencyKHz == 0) {
+        return;
+    }
+
+    for (const NativeVoiceClip& clip : nativeVoiceClips) {
+        if (clip.frequencyKHz != frequencyKHz) {
+            continue;
+        }
+
+        // Start each variant paused and silent.
+        for (std::size_t i = 0; i < clip.sources.size(); ++i) {
+            nativeVoiceSounds[i] = startSilentLoop(
+                audioEngine,
+                clip.sources[i],
+                true
+            );
+
+            if (!nativeVoiceSounds[i]) {
+                std::cerr 
+                    << "Warning: Could not start native voice variant "
+                    << i << " at "
+                    << frequencyKHz << " kHz.\n";
+            }
+        }
+
+        for (auto* sound : nativeVoiceSounds) {
+            if (sound) {
+                sound->setIsPaused(paused);
+            }
+        }
+
+        break;
+    }
+}
+
+
+void RadioAudio::updateNativeRadio() {
+    if (!deviceReady || !nativeRadioReady) {
+        return;
+    }
+
+    const int stationKHz = targetStationKHz.load();
+
+    const int authorisedKHz = activeMissionVoiceFrequencyKHz.load();
+
+    const float strength = std::clamp(targetStrength.load(), 0.0f, 1.0f);
+
+    const float clarity = std::clamp(targetClarity.load(), 0.0f, 1.0f);
+
+    const float fineLock = std::clamp(targetFineLock.load(), 0.0f, 1.0f);
+
+    const float content = std::clamp(targetContent.load(), 0.0f, 1.0f);
+
+    const float gain = std::clamp(targetGain.load(), 0.0f, 2.0f);
+
+    const float toneHz = targetToneHz.load();
+
+    // Existing reception calculations.
+    const float receptionLevel = strength * (0.15f + 0.85f * fineLock) * gain;
+
+    const float interference = std::clamp((0.90f - clarity) / 0.28f, 0.0f, 1.0f);
+
+    bool voiceAvailable = false;
+
+    for (const auto* sound : nativeVoiceSounds) {
+        if (sound) {
+            voiceAvailable = true;
+
+            break;
+        }
+    }
+
+    const bool isVoiceStation =
+        authorisedKHz != 0 &&
+        stationKHz == authorisedKHz &&
+        voiceAvailable;
+
+    const bool isToneStation = stationKHz != 0 && !isVoiceStation;
+
+    const bool suppressRadio = playingCapture.load();
+
+
+    // -------------------------------------------------
+    // Radio static
+    // -------------------------------------------------
+
+    float noiseLevel = 0.075f * gain;
+
+    if (stationKHz != 0 && strength > 0.03f) {
+        noiseLevel = (0.025f + interference * 0.30f) * gain;
+    }
+
+    if (nativeNoiseSound) {
+        setLayerVolume(
+            nativeNoiseSound,
+            suppressRadio ? 0.0f : noiseLevel,
+            nativeNoiseVolume
+        );
+    }
+
+
+    // -------------------------------------------------
+    // Voice transmission
+    // -------------------------------------------------
+
+    std::size_t variant = voiceVariantCount - 1;
+
+    if (content < 0.999f) {
+        const float cutoff = 350.0f + content * 600.0f;
+
+        variant = static_cast<std::size_t>(std::lround((cutoff - 350.0f) / 150.0f));
+    }
+
+    const float voiceLevel = isVoiceStation && !suppressRadio ? receptionLevel * (0.72f - 0.35f * interference) : 0.0f;
+
+    // Select closest available filter variant.
+    std::size_t selected = voiceVariantCount;
+
+    for (std::size_t i = 0; i < nativeVoiceSounds.size(); ++i) {
+        if (!nativeVoiceSounds[i]) {
+            continue;
+        }
+
+        if (selected == voiceVariantCount || std::abs(voiceCutoffs[i] - voiceCutoffs[variant]) <
+            std::abs(voiceCutoffs[selected] - voiceCutoffs[variant])) {
+            selected = i;
+        }
+    }
+
+    for (std::size_t i = 0; i < nativeVoiceSounds.size(); ++i) {
+        if (nativeVoiceSounds[i]) {
+            setLayerVolume(
+                nativeVoiceSounds[i],
+                i == selected ? voiceLevel : 0.0f,
+                nativeVoiceVolumes[i]
+            );
+        }
+    }
+
+    // -------------------------------------------------
+    // Other stations' test tones
+    // -------------------------------------------------
+
+    const float seconds = static_cast<float>(
+        std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), 0.2)
+    );
+
+    const float wobble = (1.0f - fineLock) * 24.0f * std::sin(2.0f * pi * 5.0f * seconds);
+
+    for (std::size_t i = 0; i < nativeToneSounds.size(); ++i) {
+        auto* sound = nativeToneSounds[i];
+
+        if (!sound) {
+            continue;
+        }
+
+        const bool selectedTone = isToneStation && toneHz == toneFrequencies[i];
+
+        const float volume = selectedTone && !suppressRadio ? receptionLevel * 0.18f * 1.25f : 0.0f;
+
+        setLayerVolume(
+            sound,
+            volume,
+            nativeToneVolumes[i]
+        );
+
+        if (selectedTone && !suppressRadio) {
+            const float speed =
+                (toneHz + wobble) / toneHz;
+
+            if (
+                std::abs(speed - nativeToneSpeeds[i])
+        > 0.0001f
+                ) {
+                if (sound->setPlaybackSpeed(speed)) {
+                    nativeToneSpeeds[i] = speed;
+                }
+            }
+        }
+    }
+}
+
+
 
 void RadioAudio::update(const SignalReading& reading, int gainPercent) {
     targetStationKHz.store(reading.transmissionFrequencyKHz);
@@ -286,12 +891,28 @@ void RadioAudio::update(const SignalReading& reading, int gainPercent) {
     }
 
     targetToneHz.store(toneHz);
+
+    updateNativeRadio();
+
+    updateEngine();
 }
 
 
+void RadioAudio::updateEngine() {
+    if (singleThreadedAudio && audioEngine) {
+        audioEngine->update();
+    }
+}
+
 
 void RadioAudio::setActiveMissionVoiceFrequency(int frequencyKHz) {
-    activeMissionVoiceFrequencyKHz.store(frequencyKHz);
+    const int previous = activeMissionVoiceFrequencyKHz.exchange(frequencyKHz);
+
+    if (deviceReady && nativeRadioReady && previous != frequencyKHz) {
+        startNativeVoice(frequencyKHz);
+
+        updateNativeRadio();
+    }
 }
 
 bool RadioAudio::missionAudioReady() const {
@@ -302,7 +923,13 @@ bool RadioAudio::missionAudioReady() const {
 
 
 void RadioAudio::toggleMute() {
-    muted.store(!muted.load());
+    bool nowMuted = !muted.load();
+
+    muted.store(nowMuted);
+
+    if (audioEngine) {
+        audioEngine->setSoundVolume(nowMuted ? 0.0f : 1.0f);
+    }
 }
 
 bool RadioAudio::isMuted() const {
@@ -314,20 +941,35 @@ void RadioAudio::playIncomingMessage(TeleprinterSound sound) {
         return;
     }
 
-    // Fall back to the routine sound if the unknown sound is missing.
-    if (sound == TeleprinterSound::Unregistered &&
-        unknownNotificationSamples.empty()) {
+    irrklang::ISoundSource* source = routineNotificationSource;
 
-        sound = TeleprinterSound::Routine;
+    if (sound == TeleprinterSound::Unregistered && unknownNotificationSource) {
+
+        source = unknownNotificationSource;
     }
 
-    if (sound == TeleprinterSound::Routine &&
-        notificationSamples.empty()) {
-
+    if (!source) {
         return;
     }
 
-    notificationRequested.store(sound);
+    if (notificationSound) {
+        notificationSound->stop();
+        notificationSound->drop();
+
+        notificationSound = nullptr;
+    }
+
+    notificationSound = audioEngine->play2D(
+        source,
+        false,
+        true,
+        true
+    );
+
+    if (notificationSound) {
+        notificationSound->setVolume(0.90f);
+        notificationSound->setIsPaused(false);
+    }
 }
 
 double RadioAudio::teleprinterDuration(TeleprinterSound sound) const {
@@ -361,7 +1003,27 @@ bool RadioAudio::beginCapture() {
     capturedFrames.store(0);
     playedFrames.store(0);
 
+    // Synchronise.
+    if (nativeRadioReady) {
+        captureVoiceStartFrame.store(0);
+
+        for (auto* sound : nativeVoiceSounds) {
+            if (!sound) {
+                continue;
+            }
+
+            const auto position = sound->getPlayPosition();
+
+            if (position != static_cast<irrklang::ik_u32>(-1)) {
+                captureVoiceStartFrame.store(static_cast<std::size_t>(position) * captureSampleRate / 1000);
+
+                break;
+            }
+        }
+    }
+
     captureRequested.store(true);
+
     return true;
 }
 
@@ -449,16 +1111,7 @@ bool RadioAudio::getCapturedWaveform(std::array<float, 64>& waveform) const {
 }
 
 
-void RadioAudio::dataCallback(ma_device* device, void* output, const void* input, ma_uint32 frameCount) {
-    (void)input;
-
-    RadioAudio* audio = static_cast<RadioAudio*>(device->pUserData);
-
-    audio->generateSamples(static_cast<float*>(output), frameCount);
-}
-
-
-void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
+void RadioAudio::generateSamples(float* output, std::uint32_t frameCount) {
 
     const int authorisedVoiceKHz = activeMissionVoiceFrequencyKHz.load();
 
@@ -498,26 +1151,14 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
     }
 
 
-    const TeleprinterSound requestedSound = notificationRequested.exchange(TeleprinterSound::None);
-
-    switch (requestedSound) {
-    case TeleprinterSound::Routine:
-        activeNotificationSamples = &notificationSamples;
-        notificationCursor = 0;
-        break;
-
-    case TeleprinterSound::Unregistered:
-        activeNotificationSamples = &unknownNotificationSamples;
-        notificationCursor = 0;
-        break;
-
-    case TeleprinterSound::None:
-        break;
-    }
-
-
     // Process recording commands on audio thread.
     if (captureRequested.exchange(false)) {
+        if (nativeRadioReady && activeVoiceSamples && !activeVoiceSamples->empty()) {
+            voiceCursor = captureVoiceStartFrame.load() % activeVoiceSamples->size();
+
+            voiceFilterState = 0.0f;
+        }
+
         captureCursor = 0;
         playbackCursor = 0;
 
@@ -559,8 +1200,6 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
     float content = std::clamp(targetContent.load(), 0.0f, 1.0f);
 
     float gain = std::clamp(targetGain.load(), 0.0f, 2.0f);
-
-    float targetMuteLevel = muted.load() ? 0.0f : 1.0f;
 
     float toneHz = targetToneHz.load();
 
@@ -607,7 +1246,7 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
         desiredCutoffHz = 350.0f + content * 600.0f;
     }
 
-    for (ma_uint32 i = 0; i < frameCount; ++i) {
+    for (std::uint32_t i = 0; i < frameCount; ++i) {
         smoothedVoiceLevel += (desiredVoiceLevel - smoothedVoiceLevel) * 0.001f;
 
         smoothedToneLevel += (desiredToneLevel - smoothedToneLevel) * 0.001f;
@@ -677,8 +1316,6 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
         // Final audio mix
         // -------------------------------------------------
 
-        // Fade between muted and unmuted to avoid audio clicks.
-        smoothedMuteLevel += (targetMuteLevel - smoothedMuteLevel) * 0.004f;
 
         float sample = filteredVoice + toneOutput + noise * smoothedNoise;
 
@@ -703,9 +1340,13 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
         }
 
         
+        // Native irrKlang layers now produce audible live radio.
+        if (nativeRadioReady) {
+            sample = 0.0f;
+        }
+
         // Play a previously captured recording
-        if (playingNow &&
-            playbackCursor < capturedSamples.size()) {
+        if (playingNow && playbackCursor < capturedSamples.size()) {
 
             // Playback replaces live radio audio.
             sample = capturedSamples[playbackCursor];
@@ -742,29 +1383,15 @@ void RadioAudio::generateSamples(float* output, ma_uint32 frameCount) {
             backgroundCursor += 2;
         }
 
-        if (activeNotificationSamples != nullptr && notificationCursor < activeNotificationSamples->size()) {
-
-            constexpr float teleprinterVolume = 0.90f;
-
-            float notification = (*activeNotificationSamples)[notificationCursor++] * teleprinterVolume;
-
-            leftSample += notification;
-            rightSample += notification;
-
-
-            if (notificationCursor >= activeNotificationSamples->size()) {
-                activeNotificationSamples = nullptr;
-            }
-        }
 
         leftSample = std::clamp(
-            leftSample * smoothedMuteLevel,
+            leftSample,
             -0.85f,
             0.85f
         );
 
         rightSample = std::clamp(
-            rightSample * smoothedMuteLevel,
+            rightSample,
             -0.85f,
             0.85f
         );

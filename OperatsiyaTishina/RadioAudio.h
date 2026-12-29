@@ -3,13 +3,17 @@
 #include "Signal.h"
 #include "MissionDefinition.h"
 
-#include <miniaudio.h>
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+#include <miniaudio.h>
+
+//IrrKlang
+#include <irrKlang.h>
 
 
 enum class TeleprinterSound {
@@ -29,6 +33,8 @@ public:
     RadioAudio& operator=(const RadioAudio&) = delete;
 
     void update(const SignalReading& reading, int gainPercent);
+
+    void updateEngine();
 
     void setActiveMissionVoiceFrequency(int frequencyKHz);
 
@@ -58,14 +64,11 @@ public:
     bool getCapturedWaveform(std::array<float, 64>& waveform) const;
 
 private:
-    static void dataCallback(
-        ma_device* device,
-        void* output,
-        const void* input,
-        ma_uint32 frameCount
-    );
+    // Custom irrKlang audio streaming classes.
+    class LiveAudioStream;
+    class LiveAudioStreamLoader;
 
-    void generateSamples(float* output, ma_uint32 frameCount);
+    void generateSamples(float* output, std::uint32_t frameCount);
 
     void loadVoice(int frequencyKHz, const char* path);
 
@@ -75,7 +78,42 @@ private:
 
     void loadBackgroundMusic(const char* path);
 
-    ma_device device{};
+    // Native radio playback.
+    bool initialiseNativeRadio();
+    void stopNativeRadio();
+    void startNativeVoice(int frequencyKHz);
+    void updateNativeRadio();
+
+    static constexpr std::size_t voiceVariantCount = 6;
+    static constexpr std::size_t toneCount = 4;
+
+    struct NativeVoiceClip {
+        int frequencyKHz = 0;
+
+        std::array<irrklang::ISoundSource*, voiceVariantCount> sources{};
+    };
+
+    std::vector<NativeVoiceClip> nativeVoiceClips;
+
+    std::array<irrklang::ISound*, voiceVariantCount> nativeVoiceSounds{};
+    std::array<irrklang::ISound*, toneCount> nativeToneSounds{};
+
+    irrklang::ISound* nativeNoiseSound = nullptr;
+
+    float nativeNoiseVolume = 0.0f;
+
+    std::array<float, voiceVariantCount> nativeVoiceVolumes{};
+    std::array<float, toneCount> nativeToneVolumes{};
+    std::array<float, toneCount> nativeToneSpeeds{ 1.0f, 1.0f, 1.0f, 1.0f };
+
+    bool nativeRadioReady = false;
+    bool paused = false;
+
+    std::atomic<std::size_t> captureVoiceStartFrame{ 0 };
+
+    irrklang::ISoundEngine* audioEngine = nullptr;
+    irrklang::ISound* liveSound = nullptr;
+
     bool deviceReady = false;
 
     struct VoiceClip {
@@ -92,13 +130,11 @@ private:
     std::vector<float> notificationSamples;
     std::vector<float> unknownNotificationSamples;
 
-    const std::vector<float>* activeNotificationSamples = nullptr;
+    // Independently buffered teleprinter sound sources.
+    irrklang::ISoundSource* routineNotificationSource = nullptr;
+    irrklang::ISoundSource* unknownNotificationSource = nullptr;
 
-    std::size_t notificationCursor = 0;
-
-    std::atomic<TeleprinterSound> notificationRequested{
-        TeleprinterSound::None
-    };
+    irrklang::ISound* notificationSound = nullptr;
 
 
     std::vector<float> backgroundSamples;
@@ -135,7 +171,7 @@ private:
     std::atomic<float> targetClarity{ 0.0f };
     std::atomic<float> targetFineLock{ 0.0f };
     std::atomic<float> targetContent{ 0.0f };
-    std::atomic<float> targetGain{ 1.0f };
+    std::atomic<float> targetGain{ 0.0f };
     std::atomic<float> targetToneHz{ 560.0f };
 
     //Mute
@@ -148,7 +184,7 @@ private:
     float smoothedToneLevel = 0.0f;
     float smoothedNoise = 0.0f;
     float smoothedGate = 0.0f;
-    float smoothedMuteLevel = 1.0f;
+    //float smoothedMuteLevel = 1.0f;
 
     // Simple speech low-pass filter.
     float voiceFilterState = 0.0f;
