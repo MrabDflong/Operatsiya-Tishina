@@ -10,10 +10,9 @@
 #include <cstdint>
 #include <vector>
 
-#include <miniaudio.h>
-
 //IrrKlang
 #include <irrKlang.h>
+
 
 
 enum class TeleprinterSound {
@@ -35,6 +34,9 @@ public:
     void update(const SignalReading& reading, int gainPercent);
 
     void updateEngine();
+    void resetForOperation();
+
+    bool isReady() const;
 
     void setActiveMissionVoiceFrequency(int frequencyKHz);
 
@@ -136,9 +138,15 @@ private:
 
     irrklang::ISound* notificationSound = nullptr;
 
+    // Native recording playback.
+    irrklang::ISoundSource* capturePlaybackSource = nullptr;
+    irrklang::ISound* capturePlaybackSound = nullptr;
 
-    std::vector<float> backgroundSamples;
-    std::size_t backgroundCursor = 0;
+    void clearNativeCapturePlayback();
+    void updateNativeCapturePlayback();
+
+
+    irrklang::ISound* backgroundSound = nullptr;
 
     // Capture
     std::vector<float> capturedSamples;
@@ -146,6 +154,7 @@ private:
     std::size_t captureCursor = 0;
     std::size_t playbackCursor = 0;
 
+    std::atomic<bool> operationResetRequested{ false };
     std::atomic<bool> captureRequested{ false };
     std::atomic<bool> playbackRequested{ false };
     std::atomic<bool> stopPlaybackRequested{ false };

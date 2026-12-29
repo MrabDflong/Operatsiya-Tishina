@@ -1,3 +1,17 @@
+#ifdef _WIN32
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+
+#include <Windows.h>
+
+#endif
+
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -49,6 +63,7 @@
 // 01: 153443
 // 02: 142466
 // 03: 214464
+// 04: 185435
 
 
 
@@ -56,6 +71,25 @@
 
 
 int main() {
+
+#ifdef _WIN32
+
+	// Prevent console text selection from blocking game.
+	HANDLE consoleInput = GetStdHandle(STD_INPUT_HANDLE);
+
+	DWORD consoleMode = 0;
+
+	if (consoleInput != nullptr &&
+		consoleInput != INVALID_HANDLE_VALUE &&
+		GetConsoleMode(consoleInput, &consoleMode)) {
+
+		consoleMode |= ENABLE_EXTENDED_FLAGS;
+		consoleMode &= ~ENABLE_QUICK_EDIT_MODE;
+
+		SetConsoleMode(consoleInput, consoleMode);
+	}
+
+#endif
 
 	if (!glfwInit()) {
 		std::cerr << "Failed to initialise GLFW.\n";
@@ -92,7 +126,78 @@ int main() {
 	bool restartRequested = true;
 	bool startImmediately = false;
 
+	double transitionStartedAt = -1.0;
+
+	auto reportTransition = [&](const char* destination) {
+		if (transitionStartedAt < 0.0) {
+			return;
+		}
+
+		const double elapsedMs = (glfwGetTime() - transitionStartedAt) * 1000.0;
+
+		std::ostringstream message;
+
+		message << std::fixed << std::setprecision(2) << "[TRANSITION] " << destination << ": " << elapsedMs << " ms\n";
+
+		std::cout << message.str();
+
+		transitionStartedAt = -1.0;
+	};
+
 	try {
+		// Load persistent resources once.
+		const double assetLoadStarted = glfwGetTime();
+
+		Shader shader("Shaders/scene.vert", "Shaders/scene.frag");
+
+		Shader crtShader("Shaders/scene.vert", "Shaders/crt.frag");
+
+		Shader playbackShader("Shaders/playback.vert", "Shaders/playback.frag");
+
+		Shader bearingsShader("Shaders/playback.vert", "Shaders/bearings.frag");
+
+		Shader pencilShader("Shaders/pencil.vert", "Shaders/pencil.frag");
+
+		Shader notebookShader("Shaders/notebook.vert", "Shaders/notebook.frag");
+
+		Shader communicationsShader("Shaders/communications.vert", "Shaders/communications.frag");
+
+		Model room("../Assets/Models/ListeningRoom_Updated_Window.glb");
+
+		Model ruler("../Assets/Models/Plotting_Ruler.glb");
+
+		Model protractor("../Assets/Models/Plotting_ProtractorBlack.glb");
+
+		Model pencil("../Assets/Models/Draughting_Pencil.glb");
+
+		Model compass("../Assets/Models/Drawing_Compass.glb");
+
+		std::cout << "Compass drawable meshes: " << compass.meshCount() << '\n';
+
+		std::cout << "Pencil drawable meshes: " << pencil.meshCount() << '\n';
+
+		std::cout << "Ruler drawable meshes: " << ruler.meshCount() << '\n';
+
+		std::cout << "Protractor drawable meshes: " << protractor.meshCount() << '\n';
+
+		std::cout << "Room loaded successfully.\n";
+		std::cout << "Drawable meshes: " << room.meshCount() << '\n';
+
+		std::cout << "[LOADING] Graphics resources: " << glfwGetTime() - assetLoadStarted << " seconds.\n";
+
+		// Load audio resources once.
+		MissionManager audioMissionDefinitions;
+
+		const double audioLoadStarted = glfwGetTime();
+
+		RadioAudio radioAudio(audioMissionDefinitions.definitions());
+
+		if (!radioAudio.isReady()) {
+			throw std::runtime_error("Essential audio resources could not be initialised.");
+		}
+
+		std::cout << "[LOADING] Audio resources: " << glfwGetTime() - audioLoadStarted << " seconds.\n";
+
 		while (restartRequested && !glfwWindowShouldClose(window)) {
 
 			restartRequested = false;
@@ -103,42 +208,13 @@ int main() {
 
 			glfwSwapInterval(1);
 
-			Shader shader("Shaders/scene.vert", "Shaders/scene.frag");
+			// Reset physical radio controls.
+			room.setTuningRotation(0.0f);
+			room.setGainRotation(0.0f);
+			room.setFineTuneRotation(0.0f);
+			room.setBandwidthRotation(0.0f);
 
-			Shader crtShader("Shaders/scene.vert", "Shaders/crt.frag");
-
-			Shader playbackShader("Shaders/playback.vert", "Shaders/playback.frag");
-
-			Shader bearingsShader("Shaders/playback.vert", "Shaders/bearings.frag");
-
-			Shader pencilShader("Shaders/pencil.vert", "Shaders/pencil.frag");
-
-			Shader notebookShader("Shaders/notebook.vert", "Shaders/notebook.frag");
-
-			Shader communicationsShader("Shaders/communications.vert", "Shaders/communications.frag");
 			CommunicationsDisplay communicationsDisplay;
-
-			Model room("../Assets/Models/ListeningRoom_Updated_Window.glb");
-
-			Model ruler("../Assets/Models/Plotting_Ruler.glb");
-
-			Model protractor("../Assets/Models/Plotting_ProtractorBlack.glb");
-
-			Model pencil("../Assets/Models/Draughting_Pencil.glb");
-
-			Model compass("../Assets/Models/Drawing_Compass.glb");
-
-			std::cout << "Compass drawable meshes: " << compass.meshCount() << '\n';
-
-			std::cout << "Pencil drawable meshes: " << pencil.meshCount() << '\n';
-
-			std::cout << "Ruler drawable meshes: " << ruler.meshCount() << '\n';
-
-			std::cout << "Protractor drawable meshes: " << protractor.meshCount() << '\n';
-
-
-			std::cout << "Room loaded successfully.\n";
-			std::cout << "Drawable meshes: " << room.meshCount() << '\n';
 
 
 
@@ -363,7 +439,8 @@ int main() {
 
 			NarrativeController narrativeController;
 
-			RadioAudio radioAudio(missionManager.definitions());
+			radioAudio.resetForOperation();
+
 			InterceptionSystem interception;
 
 			DirectionFinder directionFinder;
@@ -584,6 +661,8 @@ int main() {
 
 						if (paused && rPressed && !previousR) {
 
+							transitionStartedAt = glfwGetTime();
+
 							restartRequested = true;
 							startImmediately = true;
 
@@ -591,6 +670,8 @@ int main() {
 						}
 
 						if (paused && mPressed && !previousM) {
+
+							transitionStartedAt = glfwGetTime();
 
 							restartRequested = true;
 							startImmediately = false;
@@ -658,6 +739,8 @@ int main() {
 						}
 
 						glfwSwapBuffers(window);
+
+						reportTransition("Returned to main menu");
 					}
 					else {
 						glfwWaitEventsTimeout(0.05);
@@ -667,7 +750,7 @@ int main() {
 				} // End of while loop.
 
 				return false;
-			};
+			}; //auto showOperationMenu end
 
 			radioAudio.update(SignalReading{}, 0);
 
@@ -3439,6 +3522,8 @@ int main() {
 					const double beforeSwap = glfwGetTime();
 
 					glfwSwapBuffers(window);
+
+					reportTransition("Operation restarted");
 
 					if (performanceTesting) {
 

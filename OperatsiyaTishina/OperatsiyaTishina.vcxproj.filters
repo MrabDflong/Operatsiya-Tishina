@@ -48,9 +48,6 @@
     <ClCompile Include="RadioAudio.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="MiniaudioImplementation.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="InterceptionSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -87,9 +84,6 @@
     </None>
     <None Include="Shaders\basic.vert">
       <Filter>Shaders</Filter>
-    </None>
-    <None Include="..\Assets\Models\ListeningRoom.glb">
-      <Filter>Assets\Models</Filter>
     </None>
     <None Include="Shaders\scene.frag">
       <Filter>Shaders</Filter>
@@ -129,6 +123,21 @@
     </None>
     <None Include="Shaders\communications.vert">
       <Filter>Shaders</Filter>
+    </None>
+    <None Include="..\Assets\Models\Drawing_Compass.glb">
+      <Filter>Assets\Models</Filter>
+    </None>
+    <None Include="..\Assets\Models\ListeningRoom_Updated_Window.glb">
+      <Filter>Assets\Models</Filter>
+    </None>
+    <None Include="..\Assets\Models\Plotting_ProtractorBlack.glb">
+      <Filter>Assets\Models</Filter>
+    </None>
+    <None Include="..\Assets\Models\Draughting_Pencil.glb">
+      <Filter>Assets\Models</Filter>
+    </None>
+    <None Include="..\Assets\Models\Plotting_Ruler.glb">
+      <Filter>Assets\Models</Filter>
     </None>
   </ItemGroup>
   <ItemGroup>
@@ -202,9 +211,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="DrawingCompass.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="RadioStreamTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

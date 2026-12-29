@@ -12,140 +12,132 @@
 
 class MissionManager {
 public:
-    MissionManager() : MissionManager({
-    {
-        1,
-        MapGrid::transmitters[0],
-        6000, 7200,
-        0.5f,
-        { 1, 2 },
-        {
-            {2, 30.0f, RemoteReportKind::Distance},
-            {3, 15.0f, RemoteReportKind::Unavailable}
-        },
-        "../Assets/Audio/Interception_01.wav"
-    },
-    {
-        2,
-        MapGrid::transmitters[2],
-        7800, 9000,
-        0.5f,
-        { 1, 3 },
-        {
-            {2, 8.0f, RemoteReportKind::Unavailable},
-            {3, 20.0f, RemoteReportKind::Bearing}
-        },
-        "../Assets/Audio/Interception_02.wav"
-    },
-    {
-        3,
-        MapGrid::transmitters[3],
-        10000, 11800,
-        0.3f,
-        { 1, 2, 3 },
-        {
-            {2, 12.0f, RemoteReportKind::Bearing},
-            {3, 24.0f, RemoteReportKind::Bearing}
-        },
-        "../Assets/Audio/Interception_03.wav"
-        },
-        {
-            4,
-            MapGrid::transmitters[4],
-            9000,
-            10000,
-            0.5f,
-            { 1, 2, 3 },
-            {
-                { 2, 6.0f, RemoteReportKind::Distance },
-                { 3, 18.0f, RemoteReportKind::Bearing }
-            },
-            "../Assets/Audio/Interception_04.wav"
-        }
+	MissionManager() : MissionManager({
+	{
+		1,
+		MapGrid::transmitters[0],
+		6000, 7200,
+		{ 1, 2 },
+		{
+			{2, 30.0f, RemoteReportKind::Distance},
+			{3, 15.0f, RemoteReportKind::Unavailable}
+		},
+		"../Assets/Audio/Interception_01.wav"
+	},
+	{
+		2,
+		MapGrid::transmitters[2],
+		7800, 9000,
+		{ 1, 3 },
+		{
+			{2, 8.0f, RemoteReportKind::Unavailable},
+			{3, 20.0f, RemoteReportKind::Bearing}
+		},
+		"../Assets/Audio/Interception_02.wav"
+	},
+	{
+		3,
+		MapGrid::transmitters[3],
+		10000, 11800,
+		{ 1, 2, 3 },
+		{
+			{2, 12.0f, RemoteReportKind::Bearing},
+			{3, 24.0f, RemoteReportKind::Bearing}
+		},
+		"../Assets/Audio/Interception_03.wav"
+	},
+	{
+		4,
+		MapGrid::transmitters[4],
+		9000,
+		10000,
+		{ 1, 2, 3 },
+		{
+			{ 2, 6.0f, RemoteReportKind::Distance },
+			{ 3, 18.0f, RemoteReportKind::Bearing }
+		},
+		"../Assets/Audio/Interception_04.wav"
+	}}) {}
 
 
+	explicit MissionManager(std::vector<MissionDefinition> definitions)
+		: missions(std::move(definitions)) {
+	}
 
-    }) {}
+	const std::vector<MissionDefinition>& definitions() const {
+		return missions;
+	}
 
+	const MissionDefinition* current() const {
+		if (waitingForNext || currentIndex >= missions.size()) {
+			return nullptr;
+		}
 
-    explicit MissionManager(std::vector<MissionDefinition> definitions)
-        : missions(std::move(definitions)) {
-    }
+		return &missions[currentIndex];
+	}
 
-    const std::vector<MissionDefinition>& definitions() const {
-        return missions;
-    }
+	bool isCompleted() const {
+		return currentIndex >= missions.size();
+	}
 
-    const MissionDefinition* current() const {
-        if (waitingForNext || currentIndex >= missions.size()) {
-            return nullptr;
-        }
+	void completeCurrentMission(double now) {
+		if (current() == nullptr) {
+			return;
+		}
 
-        return &missions[currentIndex];
-    }
+		++currentIndex;
+		waitingForNext = !isCompleted();
+		nextDirectiveAt = now + directiveDelaySeconds;
+	}
 
-    bool isCompleted() const {
-        return currentIndex >= missions.size();
-    }
+	bool update(double now) {
+		if (!waitingForNext || now < nextDirectiveAt) {
+			return false;
+		}
 
-    void completeCurrentMission(double now) {
-        if (current() == nullptr) {
-            return;
-        }
+		waitingForNext = false;
+		return true;
+	}
 
-        ++currentIndex;
-        waitingForNext = !isCompleted();
-        nextDirectiveAt = now + directiveDelaySeconds;
-    }
+	int activeVoiceFrequencyKHz() const {
+		const MissionDefinition* mission = current();
+		return mission ? mission->target.frequencyKHz : 0;
+	}
 
-    bool update(double now) {
-        if (!waitingForNext || now < nextDirectiveAt) {
-            return false;
-        }
+	std::optional<IncomingCommunication> createDirective() const {
+		const MissionDefinition* mission = current();
 
-        waitingForNext = false;
-        return true;
-    }
+		if (mission == nullptr) {
+			return std::nullopt;
+		}
 
-    int activeVoiceFrequencyKHz() const {
-        const MissionDefinition* mission = current();
-        return mission ? mission->target.frequencyKHz : 0;
-    }
+		IncomingCommunication message;
 
-    std::optional<IncomingCommunication> createDirective() const {
-        const MissionDefinition* mission = current();
+		message.sender = "HQ-04";
+		message.type = CommunicationType::OperationalDirective;
 
-        if (mission == nullptr) {
-            return std::nullopt;
-        }
+		std::ostringstream band;
+		band << std::fixed << std::setprecision(1)
+			<< mission->searchMinimumKHz / 1000.0
+			<< "-"
+			<< mission->searchMaximumKHz / 1000.0;
 
-        IncomingCommunication message;
+		message.text = "SEARCH " + band.str() + " MHZ. RECORD VOICE. TAKE RP-01 BEARING. ";
 
-        message.sender = "HQ-04";
-        message.type = CommunicationType::OperationalDirective;
+		message.text += "AWAIT REMOTE REPORTS. ";
+		message.text += "SEND SIX-DIGIT GRID.";
 
-        std::ostringstream band;
-        band << std::fixed << std::setprecision(1)
-            << mission->searchMinimumKHz / 1000.0
-            << "-"
-            << mission->searchMaximumKHz / 1000.0;
-
-        message.text = "SEARCH " + band.str() + " MHZ. RECORD VOICE. TAKE RP-01 BEARING. ";
-
-        message.text += "AWAIT REMOTE REPORTS. ";
-        message.text += "SEND SIX-DIGIT GRID.";
-
-        return message;
-    }
+		return message;
+	}
 
 private:
-    const std::vector<MissionDefinition> missions;
+	const std::vector<MissionDefinition> missions;
 
-    std::size_t currentIndex = 0;
+	std::size_t currentIndex = 0;
 
-    bool waitingForNext = false;
+	bool waitingForNext = false;
 
-    double nextDirectiveAt = 0.0;
+	double nextDirectiveAt = 0.0;
 
-    static constexpr double directiveDelaySeconds = 0.0;
+	static constexpr double directiveDelaySeconds = 0.0;
 };

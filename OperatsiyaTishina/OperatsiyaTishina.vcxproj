@@ -153,10 +153,6 @@
     <ClCompile Include="InterceptionSystem.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MapDrawing.cpp" />
-    <ClCompile Include="MiniaudioImplementation.cpp">
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">/analyze- %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64'">/analyze- %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
     <ClCompile Include="MissionCommunications.cpp" />
     <ClCompile Include="Model.cpp" />
     <ClCompile Include="PlottingTool.cpp" />
@@ -169,7 +165,11 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\.gitignore" />
-    <None Include="..\Assets\Models\ListeningRoom.glb" />
+    <None Include="..\Assets\Models\Draughting_Pencil.glb" />
+    <None Include="..\Assets\Models\Drawing_Compass.glb" />
+    <None Include="..\Assets\Models\ListeningRoom_Updated_Window.glb" />
+    <None Include="..\Assets\Models\Plotting_ProtractorBlack.glb" />
+    <None Include="..\Assets\Models\Plotting_Ruler.glb" />
     <None Include="..\README.md" />
     <None Include="Shaders\basic.frag" />
     <None Include="Shaders\basic.vert" />
@@ -208,7 +208,6 @@
     <ClInclude Include="PlottingTool.h" />
     <ClInclude Include="Radio.h" />
     <ClInclude Include="RadioAudio.h" />
-    <ClInclude Include="RadioStreamTest.h" />
     <ClInclude Include="RemoteBearingSystem.h" />
     <ClInclude Include="Shader.h" />
     <ClInclude Include="Signal.h" />

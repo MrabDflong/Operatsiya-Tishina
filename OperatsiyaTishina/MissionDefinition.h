@@ -22,7 +22,6 @@ struct MissionDefinition {
     MapGrid::Transmitter target;
     int searchMinimumKHz;
     int searchMaximumKHz;
-    float acceptanceRadiusKm;
     std::vector<int> requiredListeningPosts;
     std::vector<MissionRemoteReport> remoteReports;
     std::string voicePath;
