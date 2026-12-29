@@ -124,6 +124,38 @@ namespace {
 		}
 	}
 
+	// Draw signed developer credit on rectangular quad.
+	void signatureQuad(std::vector<Vertex>& out, float x, float y, float scale, int width, int height) {
+		rectangle(
+			out,
+			x,
+			y,
+			236.0f * scale,
+			30.0f * scale,
+			textBright,
+			width,
+			height
+		);
+
+		const std::string signature = "SIGNED: ROMAN GRIXTI";
+		const float textScale = 1.6f * scale;
+
+		const float textWidth = (static_cast<float>(signature.size()) * 6.0f - 1.0f) * textScale;
+
+		const float textHeight = 7.0f * textScale;
+
+		letters(
+			out,
+			signature,
+			x + (236.0f * scale - textWidth) * 0.5f,
+			y + (30.0f * scale - textHeight) * 0.5f,
+			textScale,
+			panel,
+			width,
+			height
+		);
+	}
+
 
 	std::string printedPrefix(const std::string& text, std::size_t& remaining) {
 		const std::size_t count = std::min(text.size(), remaining);
@@ -437,17 +469,14 @@ void CommunicationsDisplay::draw(const Shader& shader, int width, int height, do
 			textMuted, width, height
 		);
 
-		if (!pausedMenu && ending == OperationEnding::None) {
-			letters(
-				mesh,
-				"CREATED BY ROMAN GRIXTI",
-				x + 38.0f * menuScale,
-				y + h - 78.0f * menuScale,
-				1.8f * menuScale,
-				textMuted, width, height 
-			);
-		}
-
+		signatureQuad(
+			mesh,
+			x + w - 266.0f * menuScale,
+			y + h - 88.0f * menuScale,
+			menuScale,
+			width,
+			height
+		);
 
 		rectangle(
 			mesh,
@@ -1427,6 +1456,18 @@ void CommunicationsDisplay::drawFieldManual(const Shader& shader, int width, int
 			width,
 			height
 		);
+
+
+		// Developer signature.
+		signatureQuad(
+			mesh,
+			x + w - 266.0f * uiScale,
+			y + h - 44.0f * uiScale,
+			uiScale,
+			width,
+			height
+		);
+
 	}
 
 	GLboolean wasDepth = glIsEnabled(GL_DEPTH_TEST);
